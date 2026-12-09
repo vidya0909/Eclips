@@ -99,7 +99,33 @@
               </div>
               <button class="action-button" type="button" data-action="pause">Pause</button>
             </div>
-            <p class="playing-note">Canvas loop running. Gameplay systems are not part of this phase.</p>
+            <section class="animation-preview" aria-label="Player character animation preview">
+              <div class="animation-preview-heading">
+                <p class="eyebrow"><span class="eyebrow-line"></span> CHARACTER ANIMATION PREVIEW</p>
+                <div class="preview-readout">
+                  <span>POSE <output id="player-animation-status" aria-live="polite">Idle</output></span>
+                  <span>HITBOX <output id="player-hitbox-status">26 × 70 px</output></span>
+                </div>
+              </div>
+              <div class="animation-preview-controls">
+                <div class="animation-buttons" role="group" aria-label="Preview character animation">
+                  <button class="preview-button" type="button" data-preview-animation="idle" aria-pressed="true">Idle</button>
+                  <button class="preview-button" type="button" data-preview-animation="walk" aria-pressed="false">Walk</button>
+                  <button class="preview-button" type="button" data-preview-animation="run" aria-pressed="false">Run</button>
+                  <button class="preview-button" type="button" data-preview-animation="jump" aria-pressed="false">Jump</button>
+                  <button class="preview-button" type="button" data-preview-animation="fall" aria-pressed="false">Fall</button>
+                  <button class="preview-button" type="button" data-preview-animation="land" aria-pressed="false">Land</button>
+                </div>
+                <div class="player-preview-tools">
+                  <div class="facing-buttons" role="group" aria-label="Character facing direction">
+                    <button class="preview-button" type="button" data-preview-facing="left" aria-pressed="false">Face left</button>
+                    <button class="preview-button" type="button" data-preview-facing="right" aria-pressed="true">Face right</button>
+                  </div>
+                  <button class="preview-button hitbox-toggle" type="button" data-preview-hitbox aria-pressed="false">Show hitbox</button>
+                </div>
+              </div>
+              <p class="preview-note">Animation study only — these previews do not move the character.</p>
+            </section>
           </section>
 
           <section class="screen sub-screen" id="screen-paused" aria-labelledby="paused-title" hidden>

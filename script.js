@@ -65,6 +65,29 @@ const DEFAULT_SETTINGS = {
   showHints: true,
   reducedMotion: false,
 };
+const PLAYER_ANIMATIONS = Object.freeze({
+  IDLE: "idle",
+  WALK: "walk",
+  RUN: "run",
+  JUMP: "jump",
+  FALL: "fall",
+  LAND: "land",
+});
+const PLAYER_ANIMATION_LABELS = Object.freeze({
+  [PLAYER_ANIMATIONS.IDLE]: "Idle",
+  [PLAYER_ANIMATIONS.WALK]: "Walk",
+  [PLAYER_ANIMATIONS.RUN]: "Run",
+  [PLAYER_ANIMATIONS.JUMP]: "Jump",
+  [PLAYER_ANIMATIONS.FALL]: "Fall",
+  [PLAYER_ANIMATIONS.LAND]: "Land",
+});
+const PLAYER_HITBOX = Object.freeze({ width: 26, height: 70 });
+const PLAYER_TRANSITION_SECONDS = 0.12;
+const PLAYER_ANIMATION_DURATIONS = Object.freeze({
+  [PLAYER_ANIMATIONS.JUMP]: 0.42,
+  [PLAYER_ANIMATIONS.FALL]: 0.58,
+  [PLAYER_ANIMATIONS.LAND]: 0.34,
+});
 
 function announce(message) {
   announcement.textContent = message;
@@ -165,6 +188,16 @@ const dustMotes = Array.from({ length: 58 }, (_, index) => ({
   size: 0.6 + (index % 4) * 0.23,
   phase: index * 2.17,
 }));
+const playerCharacter = {
+  x: 700,
+  groundY: 356,
+  facing: 1,
+  animation: PLAYER_ANIMATIONS.IDLE,
+  animationTime: 0,
+  transitionTime: PLAYER_TRANSITION_SECONDS,
+  transitionFromPose: null,
+  showHitbox: false,
+};
 
 function prepareCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -459,8 +492,365 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawEnvironmentalFog(time, parallaxPosition.x * 0.65);
   drawAstronomicalInstruments(parallaxPosition.x * 0.76);
   drawStonePlatforms(parallaxPosition.x);
+  drawPlayerCharacter();
   drawDustAndLight(time, parallaxPosition);
   drawEnvironmentVignette();
+}
+
+function getPlayerPose(animation, animationTime) {
+  const idleCycle = animationTime * 2.4;
+  const walkCycle = animationTime * Math.PI * 2 * 1.25;
+  const runCycle = animationTime * Math.PI * 2 * 2;
+  const pose = {
+    lift: 0,
+    bob: 0,
+    lean: 0,
+    armLeft: -0.08,
+    armRight: 0.12,
+    legLeft: 0,
+    legRight: 0,
+    crouch: 0,
+  };
+
+  if (animation === PLAYER_ANIMATIONS.IDLE) {
+    pose.bob = Math.sin(idleCycle) * 1.2;
+    pose.lean = Math.sin(idleCycle * 0.5) * 0.018;
+    pose.armLeft += Math.sin(idleCycle * 0.8) * 0.025;
+    pose.armRight -= Math.sin(idleCycle * 0.8) * 0.025;
+  } else if (animation === PLAYER_ANIMATIONS.WALK) {
+    pose.bob = Math.abs(Math.sin(walkCycle)) * 1.4;
+    pose.lean = 0.035;
+    pose.armLeft = Math.sin(walkCycle) * 0.42;
+    pose.armRight = -Math.sin(walkCycle) * 0.42;
+    pose.legLeft = -Math.sin(walkCycle) * 0.34;
+    pose.legRight = Math.sin(walkCycle) * 0.34;
+  } else if (animation === PLAYER_ANIMATIONS.RUN) {
+    pose.bob = Math.abs(Math.sin(runCycle)) * 2.2;
+    pose.lean = 0.12;
+    pose.armLeft = Math.sin(runCycle) * 0.78;
+    pose.armRight = -Math.sin(runCycle) * 0.78;
+    pose.legLeft = -Math.sin(runCycle) * 0.62;
+    pose.legRight = Math.sin(runCycle) * 0.62;
+  } else if (animation === PLAYER_ANIMATIONS.JUMP) {
+    const progress = Math.min(animationTime / PLAYER_ANIMATION_DURATIONS[animation], 1);
+    pose.lift = 3 + Math.sin(progress * Math.PI * 0.5) * 20;
+    pose.lean = -0.08;
+    pose.armLeft = -0.66;
+    pose.armRight = 0.68;
+    pose.legLeft = -0.22;
+    pose.legRight = 0.3;
+  } else if (animation === PLAYER_ANIMATIONS.FALL) {
+    const progress = Math.min(animationTime / PLAYER_ANIMATION_DURATIONS[animation], 1);
+    pose.lift = 22 * (1 - progress);
+    pose.lean = 0.035;
+    pose.armLeft = -0.9;
+    pose.armRight = 0.9;
+    pose.legLeft = -0.3;
+    pose.legRight = 0.28;
+  } else if (animation === PLAYER_ANIMATIONS.LAND) {
+    const rebound = Math.exp(-animationTime * 10);
+    pose.bob = Math.sin(animationTime * 16) * rebound * 1.4;
+    pose.crouch = rebound * 0.16;
+    pose.armLeft = -0.12 - rebound * 0.2;
+    pose.armRight = 0.16 + rebound * 0.2;
+  }
+
+  return pose;
+}
+
+function getDisplayedPlayerPose() {
+  const currentPose = getPlayerPose(playerCharacter.animation, playerCharacter.animationTime);
+  if (!playerCharacter.transitionFromPose) {
+    return currentPose;
+  }
+
+  const linearAmount = Math.min(playerCharacter.transitionTime / PLAYER_TRANSITION_SECONDS, 1);
+  const amount = linearAmount * linearAmount * (3 - 2 * linearAmount);
+  if (amount === 1) {
+    playerCharacter.transitionFromPose = null;
+    return currentPose;
+  }
+
+  const blendedPose = {};
+  for (const key of Object.keys(currentPose)) {
+    const from = playerCharacter.transitionFromPose[key];
+    blendedPose[key] = from + (currentPose[key] - from) * amount;
+  }
+  return blendedPose;
+}
+
+function drawPlayerLimb(startX, startY, length, angle, color, width, isLeg) {
+  context.save();
+  context.translate(startX, startY);
+  context.rotate(angle);
+  context.lineCap = "round";
+  context.lineWidth = width + 3;
+  context.strokeStyle = "#101722";
+  context.beginPath();
+  context.moveTo(0, 0);
+  context.lineTo(0, length);
+  context.stroke();
+  context.lineWidth = width;
+  context.strokeStyle = color;
+  context.beginPath();
+  context.moveTo(0, 0);
+  context.lineTo(0, length);
+  context.stroke();
+
+  if (isLeg) {
+    context.fillStyle = "#202532";
+    context.strokeStyle = "#0e1520";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.moveTo(-width * 0.55, length - 3);
+    context.lineTo(width * 0.55, length - 3);
+    context.lineTo(width * 0.95, length + 2);
+    context.lineTo(width * 0.75, length + 5);
+    context.lineTo(-width * 0.9, length + 5);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    context.strokeStyle = "#bd956d";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(-width * 0.55, length);
+    context.lineTo(width * 0.55, length);
+    context.stroke();
+  } else {
+    context.fillStyle = "#d2a274";
+    context.beginPath();
+    context.arc(0, length, width * 0.48, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawPlayerCharacter() {
+  const pose = getDisplayedPlayerPose();
+  const footY = playerCharacter.groundY - pose.lift + pose.bob;
+  const hitbox = getPlayerHitbox(pose);
+
+  const shadow = context.createRadialGradient(
+    playerCharacter.x,
+    playerCharacter.groundY + 2,
+    2,
+    playerCharacter.x,
+    playerCharacter.groundY + 2,
+    23,
+  );
+  shadow.addColorStop(0, "rgba(4, 7, 12, 0.62)");
+  shadow.addColorStop(1, "rgba(4, 7, 12, 0)");
+  context.fillStyle = shadow;
+  context.beginPath();
+  context.ellipse(playerCharacter.x, playerCharacter.groundY + 2, 23, 8, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.save();
+  context.translate(playerCharacter.x, footY);
+  context.scale(playerCharacter.facing, 1);
+
+  drawPlayerLimb(-5, -31, 25, pose.legLeft, "#354252", 7, true);
+  drawPlayerLimb(5, -31, 25, pose.legRight, "#435064", 7, true);
+  drawPlayerLimb(-10, -49, 19, pose.armLeft, "#344154", 7, false);
+
+  context.save();
+  context.translate(0, -37);
+  context.rotate(pose.lean);
+  context.translate(0, 37);
+
+  context.fillStyle = "#222b39";
+  context.strokeStyle = "#111a27";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(-10, -49);
+  context.lineTo(-20, -45);
+  context.lineTo(-18, -28);
+  context.lineTo(-11, -27);
+  context.lineTo(-8, -39);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.fillStyle = "#c69b6b";
+  context.fillRect(-18, -43, 3, 10);
+
+  context.save();
+  context.translate(0, -8);
+  context.scale(1, 1 - pose.crouch);
+  context.translate(0, 8);
+
+  const cloak = context.createLinearGradient(-18, -47, 19, -8);
+  cloak.addColorStop(0, "#435064");
+  cloak.addColorStop(0.42, "#263447");
+  cloak.addColorStop(1, "#121e2c");
+  context.fillStyle = cloak;
+  context.strokeStyle = "#101722";
+  context.lineWidth = 2.5;
+  context.beginPath();
+  context.moveTo(-10, -53);
+  context.quadraticCurveTo(-17, -48, -14, -34);
+  context.lineTo(-20, -8);
+  context.quadraticCurveTo(-1, -3, 18, -8);
+  context.lineTo(12, -34);
+  context.quadraticCurveTo(16, -48, 8, -53);
+  context.closePath();
+  context.fill();
+  context.stroke();
+
+  context.strokeStyle = "#c69b6b";
+  context.lineWidth = 1.6;
+  context.beginPath();
+  context.moveTo(-15, -12);
+  context.quadraticCurveTo(-1, -8, 15, -12);
+  context.moveTo(-9, -49);
+  context.quadraticCurveTo(-1, -43, 8, -49);
+  context.stroke();
+
+  context.fillStyle = "#d2aa78";
+  context.beginPath();
+  context.arc(0, -41, 4, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#8b684d";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.arc(0, -41, 2.2, 0.15, Math.PI * 1.6);
+  context.stroke();
+  context.restore();
+
+  context.fillStyle = "#9c704d";
+  context.beginPath();
+  context.ellipse(1, -62, 6, 8, -0.08, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = "#293241";
+  context.beginPath();
+  context.moveTo(-11, -61);
+  context.quadraticCurveTo(-14, -77, 0, -79);
+  context.quadraticCurveTo(14, -77, 11, -60);
+  context.lineTo(7, -53);
+  context.lineTo(-9, -54);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = "#101722";
+  context.lineWidth = 2;
+  context.stroke();
+
+  context.strokeStyle = "#cba274";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.arc(0, -66, 10, Math.PI * 1.08, Math.PI * 1.92);
+  context.stroke();
+  context.fillStyle = "#ebc99b";
+  context.beginPath();
+  context.arc(3, -63, 1.1, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "rgba(239, 209, 166, 0.72)";
+  context.lineWidth = 1.5;
+  context.beginPath();
+  context.moveTo(-6, -52);
+  context.quadraticCurveTo(0, -47, 7, -52);
+  context.stroke();
+
+  context.restore();
+  drawPlayerLimb(10, -49, 19, pose.armRight, "#435064", 7, false);
+  context.restore();
+
+  if (playerCharacter.showHitbox) {
+    context.save();
+    context.setLineDash([4, 3]);
+    context.lineWidth = 1.5;
+    context.fillStyle = "rgba(108, 205, 217, 0.12)";
+    context.strokeStyle = "rgba(142, 231, 236, 0.9)";
+    context.fillRect(hitbox.x, hitbox.y, hitbox.width, hitbox.height);
+    context.strokeRect(hitbox.x, hitbox.y, hitbox.width, hitbox.height);
+    context.restore();
+  }
+}
+
+function getPlayerHitbox(pose = getDisplayedPlayerPose()) {
+  return {
+    x: playerCharacter.x - PLAYER_HITBOX.width / 2,
+    y: playerCharacter.groundY - pose.lift + pose.bob - PLAYER_HITBOX.height,
+    width: PLAYER_HITBOX.width,
+    height: PLAYER_HITBOX.height,
+  };
+}
+
+function updatePlayerAnimation(deltaSeconds) {
+  playerCharacter.animationTime += deltaSeconds;
+  playerCharacter.transitionTime += deltaSeconds;
+
+  const animationDuration = PLAYER_ANIMATION_DURATIONS[playerCharacter.animation];
+  if (animationDuration === undefined || playerCharacter.animationTime < animationDuration) {
+    return;
+  }
+
+  const nextAnimation = {
+    [PLAYER_ANIMATIONS.JUMP]: PLAYER_ANIMATIONS.FALL,
+    [PLAYER_ANIMATIONS.FALL]: PLAYER_ANIMATIONS.LAND,
+    [PLAYER_ANIMATIONS.LAND]: PLAYER_ANIMATIONS.IDLE,
+  }[playerCharacter.animation];
+  if (nextAnimation) {
+    setPlayerAnimation(nextAnimation);
+  }
+}
+
+function setPlayerAnimation(animation) {
+  if (!Object.values(PLAYER_ANIMATIONS).includes(animation)) {
+    announce(`Unknown player animation: ${String(animation)}.`);
+    return false;
+  }
+
+  playerCharacter.transitionFromPose = getDisplayedPlayerPose();
+  playerCharacter.animation = animation;
+  playerCharacter.animationTime = 0;
+  playerCharacter.transitionTime = 0;
+  updateAnimationPreviewControls();
+  gameEngine.requestRender();
+  return true;
+}
+
+function setPlayerFacing(direction) {
+  if (direction !== "left" && direction !== "right") {
+    announce("Player direction must be left or right.");
+    return false;
+  }
+
+  playerCharacter.facing = direction === "left" ? -1 : 1;
+  updateAnimationPreviewControls();
+  gameEngine.requestRender();
+  return true;
+}
+
+function togglePlayerHitbox() {
+  playerCharacter.showHitbox = !playerCharacter.showHitbox;
+  updateAnimationPreviewControls();
+  gameEngine.requestRender();
+}
+
+function updateAnimationPreviewControls() {
+  for (const button of document.querySelectorAll("[data-preview-animation]")) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.previewAnimation === playerCharacter.animation),
+    );
+  }
+
+  for (const button of document.querySelectorAll("[data-preview-facing]")) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.previewFacing === (playerCharacter.facing < 0 ? "left" : "right")),
+    );
+  }
+
+  const animationStatus = document.getElementById("player-animation-status");
+  if (animationStatus) {
+    animationStatus.textContent = PLAYER_ANIMATION_LABELS[playerCharacter.animation];
+  }
+
+  const hitboxButton = document.querySelector("[data-preview-hitbox]");
+  if (hitboxButton instanceof HTMLButtonElement) {
+    hitboxButton.setAttribute("aria-pressed", String(playerCharacter.showHitbox));
+    hitboxButton.textContent = playerCharacter.showHitbox ? "Hide hitbox" : "Show hitbox";
+  }
 }
 
 function drawEnvironmentStars(time) {
@@ -1019,6 +1409,7 @@ function update(deltaSeconds) {
   const easing = 1 - Math.exp(-10 * deltaSeconds);
   parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * easing;
   parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * easing;
+  updatePlayerAnimation(deltaSeconds);
 }
 
 function draw() {
@@ -1159,6 +1550,13 @@ const gameEngine = {
       this.elapsedTime = 0;
       parallaxTarget = { x: 0, y: 0 };
       parallaxPosition = { x: 0, y: 0 };
+      playerCharacter.facing = 1;
+      playerCharacter.animation = PLAYER_ANIMATIONS.IDLE;
+      playerCharacter.animationTime = 0;
+      playerCharacter.transitionTime = PLAYER_TRANSITION_SECONDS;
+      playerCharacter.transitionFromPose = null;
+      playerCharacter.showHitbox = false;
+      updateAnimationPreviewControls();
     }
     document.body.dataset.gameState = nextState;
     showScreen(STATE_SCREENS[nextState]);
@@ -1168,6 +1566,20 @@ const gameEngine = {
 
 window.eclipseGame = Object.freeze({
   states: GameState,
+  player: Object.freeze({
+    animations: Object.freeze(Object.values(PLAYER_ANIMATIONS)),
+    get animation() {
+      return playerCharacter.animation;
+    },
+    get facing() {
+      return playerCharacter.facing < 0 ? "left" : "right";
+    },
+    get hitbox() {
+      return Object.freeze(getPlayerHitbox());
+    },
+    setAnimation: setPlayerAnimation,
+    setFacing: setPlayerFacing,
+  }),
   get state() {
     return gameEngine.state;
   },
@@ -1241,6 +1653,23 @@ function applySettingsToForm() {
 
 document.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) {
+    return;
+  }
+
+  const animationButton = event.target.closest("[data-preview-animation]");
+  if (animationButton instanceof HTMLButtonElement) {
+    setPlayerAnimation(animationButton.dataset.previewAnimation);
+    return;
+  }
+
+  const facingButton = event.target.closest("[data-preview-facing]");
+  if (facingButton instanceof HTMLButtonElement) {
+    setPlayerFacing(facingButton.dataset.previewFacing);
+    return;
+  }
+
+  if (event.target.closest("[data-preview-hitbox]")) {
+    togglePlayerHitbox();
     return;
   }
 
@@ -1406,5 +1835,6 @@ if ("ResizeObserver" in window) {
 
 applySettingsToForm();
 updateContinueButton();
+updateAnimationPreviewControls();
 document.body.dataset.gameState = gameEngine.state;
 gameEngine.start();
