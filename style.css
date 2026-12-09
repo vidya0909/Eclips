@@ -386,14 +386,34 @@ h1 span {
   margin-top: 8px;
 }
 
+.periscope-selector {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: #b6bbc5;
+  font-size: 0.62rem;
+}
+
 .periscope-controls .preview-button {
   min-height: 34px;
 }
 
-.periscope-controls .preview-button[aria-pressed="true"] {
-  border-color: rgb(230 166 111 / 74%);
-  background: rgb(230 166 111 / 17%);
-  color: #f4c996;
+.periscope-selector select {
+  width: 100%;
+  color-scheme: dark;
+  text-align: left;
+}
+
+.periscope-readout {
+  color: #a7adbc;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.04em;
+}
+
+.periscope-readout output {
+  color: #f0c391;
 }
 
 #periscope-status {

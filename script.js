@@ -142,9 +142,189 @@ function createPlatformState(definition) {
 }
 
 const platforms = PLATFORM_DEFINITIONS.map(createPlatformState);
-const PERISCOPE_DEFAULT_ANGLE = -0.72;
 const PERISCOPE_ROTATION_SPEED = 0.9;
-const PERISCOPE_ANGLE_LIMITS = Object.freeze({ min: -1.35, max: 0.35 });
+const PERISCOPE_DEFINITIONS = Object.freeze([
+  Object.freeze({
+    id: "west-gallery",
+    name: "West Gallery",
+    x: 345,
+    y: 260,
+    mobilePosition: Object.freeze({ x: 565, y: 210 }),
+    scale: 0.92,
+    angle: -0.72,
+    limits: Object.freeze({ min: -1.35, max: 0.35 }),
+    lightInputDirection: Object.freeze({ x: 1, y: 0 }),
+  }),
+  Object.freeze({
+    id: "east-gallery",
+    name: "East Gallery",
+    x: 495,
+    y: 252,
+    mobilePosition: Object.freeze({ x: 610, y: 320 }),
+    scale: 0.72,
+    angle: -0.52,
+    limits: Object.freeze({ min: -1.2, max: 0.4 }),
+    lightInputDirection: Object.freeze({ x: -1, y: 0 }),
+  }),
+]);
+
+function normalizeDirection(direction) {
+  const length = Math.hypot(direction.x, direction.y);
+  if (!Number.isFinite(length) || length === 0) {
+    throw new Error("Periscope light directions must be non-zero finite vectors.");
+  }
+  return { x: direction.x / length, y: direction.y / length };
+}
+
+class Periscope {
+  constructor(definition) {
+    this.id = definition.id;
+    this.name = definition.name;
+    this.x = definition.x;
+    this.y = definition.y;
+    this.mobilePosition = definition.mobilePosition;
+    this.scale = definition.scale;
+    this.initialAngle = Math.max(
+      definition.limits.min,
+      Math.min(definition.limits.max, definition.angle),
+    );
+    this.angle = this.initialAngle;
+    this.rotationLimits = Object.freeze({ ...definition.limits });
+    this.rotationSpeed = PERISCOPE_ROTATION_SPEED;
+    this.lightInputDirection = Object.freeze(
+      normalizeDirection(definition.lightInputDirection),
+    );
+    this.lightOutputDirection = Object.freeze({ x: 0, y: 0 });
+    this.mirrorAngleOffset = Math.PI / 4;
+    this.selected = false;
+    this.rotateCounterclockwise = false;
+    this.rotateClockwise = false;
+    this.draggingPointerId = null;
+    this.dragStartPointerAngle = 0;
+    this.dragStartPeriscopeAngle = this.angle;
+    this.rotationFeedbackSeconds = 0;
+    this.updateLightOutputDirection();
+  }
+
+  getPivot(parallaxOffset = 0) {
+    const position = this.getPosition();
+    return {
+      x: position.x + parallaxOffset,
+      y: position.y - 21 * this.scale,
+    };
+  }
+
+  getPosition() {
+    if (window.innerWidth <= 760 && this.mobilePosition) {
+      return this.mobilePosition;
+    }
+    return { x: this.x, y: this.y };
+  }
+
+  getMirrorPoint(parallaxOffset = 0) {
+    const pivot = this.getPivot(parallaxOffset);
+    return {
+      x: pivot.x + Math.cos(this.angle) * 50 * this.scale,
+      y: pivot.y + Math.sin(this.angle) * 50 * this.scale,
+    };
+  }
+
+  containsPoint(point, parallaxOffset = 0) {
+    const pivot = this.getPivot(parallaxOffset);
+    const cosine = Math.cos(this.angle);
+    const sine = Math.sin(this.angle);
+    const start = {
+      x: pivot.x - 66 * this.scale * cosine,
+      y: pivot.y - 66 * this.scale * sine,
+    };
+    const end = {
+      x: pivot.x + 57 * this.scale * cosine,
+      y: pivot.y + 57 * this.scale * sine,
+    };
+    const segmentX = end.x - start.x;
+    const segmentY = end.y - start.y;
+    const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+    const progress = Math.max(
+      0,
+      Math.min(
+        1,
+        ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) /
+          lengthSquared,
+      ),
+    );
+    const closestX = start.x + segmentX * progress;
+    const closestY = start.y + segmentY * progress;
+    return (
+      Math.hypot(point.x - closestX, point.y - closestY) <=
+      18 * this.scale
+    );
+  }
+
+  setAngle(angle) {
+    if (!Number.isFinite(angle)) {
+      return false;
+    }
+    const boundedAngle = Math.max(
+      this.rotationLimits.min,
+      Math.min(this.rotationLimits.max, angle),
+    );
+    if (Math.abs(boundedAngle - this.angle) < 0.0001) {
+      return false;
+    }
+    this.angle = boundedAngle;
+    this.rotationFeedbackSeconds = 0.18;
+    this.updateLightOutputDirection();
+    return true;
+  }
+
+  updateLightOutputDirection() {
+    const mirrorLineAngle = this.angle + this.mirrorAngleOffset;
+    const normal = {
+      x: -Math.sin(mirrorLineAngle),
+      y: Math.cos(mirrorLineAngle),
+    };
+    const projection =
+      this.lightInputDirection.x * normal.x +
+      this.lightInputDirection.y * normal.y;
+    this.lightOutputDirection = Object.freeze(
+      normalizeDirection({
+        x: this.lightInputDirection.x - 2 * projection * normal.x,
+        y: this.lightInputDirection.y - 2 * projection * normal.y,
+      }),
+    );
+  }
+
+  update(deltaSeconds) {
+    this.rotationFeedbackSeconds = Math.max(
+      0,
+      this.rotationFeedbackSeconds - deltaSeconds,
+    );
+    if (!this.selected) {
+      return false;
+    }
+    const direction =
+      Number(this.rotateClockwise) - Number(this.rotateCounterclockwise);
+    return direction === 0
+      ? false
+      : this.setAngle(this.angle + direction * this.rotationSpeed * deltaSeconds);
+  }
+
+  reset() {
+    this.angle = this.initialAngle;
+    this.selected = false;
+    this.rotateCounterclockwise = false;
+    this.rotateClockwise = false;
+    this.draggingPointerId = null;
+    this.dragStartPointerAngle = 0;
+    this.dragStartPeriscopeAngle = this.initialAngle;
+    this.rotationFeedbackSeconds = 0;
+    this.updateLightOutputDirection();
+  }
+
+  draw() {
+    drawEnvironmentTelescope(this);
+  }
+}
 
 function announce(message) {
   announcement.textContent = message;
@@ -268,18 +448,10 @@ const playerCharacter = {
     jump: new Set(),
   },
 };
-const periscope = {
-  x: 615,
-  y: 345,
-  scale: 0.92,
-  angle: PERISCOPE_DEFAULT_ANGLE,
-  selected: false,
-  rotateLeft: false,
-  rotateRight: false,
-  draggingPointerId: null,
-  dragStartPointerAngle: 0,
-  dragStartPeriscopeAngle: PERISCOPE_DEFAULT_ANGLE,
-};
+const periscopes = PERISCOPE_DEFINITIONS.map(
+  (definition) => new Periscope(definition),
+);
+let selectedPeriscope = null;
 const activePlayerPointers = new Map();
 const activeKeyboardControlInputs = new Map();
 
@@ -325,38 +497,14 @@ function scenePointFromPointer(clientX, clientY) {
   };
 }
 
-function isPointerOnPeriscope(point) {
-  const pivot = getPeriscopePivot();
-  const cos = Math.cos(periscope.angle);
-  const sin = Math.sin(periscope.angle);
-  const start = {
-    x: pivot.x - 66 * periscope.scale * cos,
-    y: pivot.y - 66 * periscope.scale * sin,
-  };
-  const end = {
-    x: pivot.x + 57 * periscope.scale * cos,
-    y: pivot.y + 57 * periscope.scale * sin,
-  };
-  const segmentX = end.x - start.x;
-  const segmentY = end.y - start.y;
-  const lengthSquared = segmentX * segmentX + segmentY * segmentY;
-  const progress = Math.max(
-    0,
-    Math.min(
-      1,
-      ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) / lengthSquared,
-    ),
-  );
-  const closestX = start.x + segmentX * progress;
-  const closestY = start.y + segmentY * progress;
-  return Math.hypot(point.x - closestX, point.y - closestY) <= 18 * periscope.scale;
-}
-
-function getPeriscopePivot() {
-  return {
-    x: periscope.x + parallaxPosition.x * 0.76,
-    y: periscope.y - 21 * periscope.scale,
-  };
+function findPeriscopeAtPoint(point) {
+  const parallaxOffset = parallaxPosition.x * 0.76;
+  for (let index = periscopes.length - 1; index >= 0; index -= 1) {
+    if (periscopes[index].containsPoint(point, parallaxOffset)) {
+      return periscopes[index];
+    }
+  }
+  return null;
 }
 
 function drawMenuScene() {
@@ -1226,16 +1374,7 @@ function updatePlayerMovement(deltaSeconds) {
     }
   }
 
-  if (periscope.selected) {
-    const rotationDirection = Number(periscope.rotateRight) - Number(periscope.rotateLeft);
-    periscope.angle = Math.max(
-      PERISCOPE_ANGLE_LIMITS.min,
-      Math.min(
-        PERISCOPE_ANGLE_LIMITS.max,
-        periscope.angle + rotationDirection * PERISCOPE_ROTATION_SPEED * deltaSeconds,
-      ),
-    );
-  }
+  updatePeriscopes(deltaSeconds);
 }
 
 function setPlayerInput(inputName, source, pressed) {
@@ -1272,10 +1411,12 @@ function tryJump() {
 }
 
 function stopPeriscopeDrag() {
-  const pointerId = periscope.draggingPointerId;
-  periscope.draggingPointerId = null;
-  if (pointerId !== null && gameShell.hasPointerCapture(pointerId)) {
-    gameShell.releasePointerCapture(pointerId);
+  for (const periscope of periscopes) {
+    const pointerId = periscope.draggingPointerId;
+    periscope.draggingPointerId = null;
+    if (pointerId !== null && gameShell.hasPointerCapture(pointerId)) {
+      gameShell.releasePointerCapture(pointerId);
+    }
   }
 }
 
@@ -1285,8 +1426,10 @@ function clearPlayerInputs() {
   }
   activePlayerPointers.clear();
   activeKeyboardControlInputs.clear();
-  periscope.rotateLeft = false;
-  periscope.rotateRight = false;
+  for (const periscope of periscopes) {
+    periscope.rotateCounterclockwise = false;
+    periscope.rotateClockwise = false;
+  }
   stopPeriscopeDrag();
 }
 
@@ -1308,8 +1451,8 @@ function resetPlayerCharacter() {
   playerCharacter.showHitbox = false;
   const support = findPlayerSupport();
   playerCharacter.supportPlatformId = support ? support.id : null;
-  periscope.angle = PERISCOPE_DEFAULT_ANGLE;
-  periscope.selected = false;
+  periscopes.forEach((periscope) => periscope.reset());
+  selectedPeriscope = null;
   updateAnimationPreviewControls();
   updatePeriscopeControls();
 }
@@ -1331,29 +1474,64 @@ function restartLevel() {
   return true;
 }
 
-function setPeriscopeSelected(selected) {
-  periscope.selected = Boolean(selected);
-  if (!periscope.selected) {
-    periscope.rotateLeft = false;
-    periscope.rotateRight = false;
-    stopPeriscopeDrag();
+function selectPeriscope(periscope) {
+  if (periscope !== null && !periscopes.includes(periscope)) {
+    return false;
+  }
+  if (selectedPeriscope === periscope) {
+    return false;
+  }
+  stopPeriscopeDrag();
+  for (const item of periscopes) {
+    item.selected = false;
+    item.rotateCounterclockwise = false;
+    item.rotateClockwise = false;
+  }
+  selectedPeriscope = periscope;
+  if (selectedPeriscope) {
+    selectedPeriscope.selected = true;
   }
   updatePeriscopeControls();
   gameEngine.requestRender();
+  return true;
 }
 
 function updatePeriscopeControls() {
-  const button = document.querySelector('[data-action="toggle-periscope"]');
-  if (button instanceof HTMLButtonElement) {
-    button.setAttribute("aria-pressed", String(periscope.selected));
-    button.textContent = periscope.selected ? "Periscope selected" : "Select periscope";
+  const selector = document.querySelector('[data-action="select-periscope"]');
+  if (selector instanceof HTMLSelectElement) {
+    selector.value = selectedPeriscope ? selectedPeriscope.id : "";
+  }
+
+  const angle = document.getElementById("periscope-angle");
+  if (angle) {
+    angle.textContent = selectedPeriscope
+      ? `${Math.round((selectedPeriscope.angle * 180) / Math.PI)}°`
+      : "—";
   }
 
   const status = document.getElementById("periscope-status");
   if (status) {
-    status.textContent = periscope.selected
-      ? "Selected — hold Q/E or drag to rotate"
-      : "Click the telescope or select it here";
+    if (!selectedPeriscope) {
+      status.textContent = "Select a telescope to see its rotation";
+    } else {
+      const direction = selectedPeriscope.lightOutputDirection;
+      const degrees =
+        (Math.atan2(direction.y, direction.x) * 180) / Math.PI;
+      status.textContent =
+        `${selectedPeriscope.name} selected · Light exits at ${Math.round(degrees)}°`;
+    }
+  }
+
+}
+
+function updatePeriscopes(deltaSeconds) {
+  let selectedAngleChanged = false;
+  for (const periscope of periscopes) {
+    const changed = periscope.update(deltaSeconds);
+    selectedAngleChanged = selectedAngleChanged || (changed && periscope.selected);
+  }
+  if (selectedAngleChanged) {
+    updatePeriscopeControls();
   }
 }
 
@@ -1770,14 +1948,9 @@ function drawAstronomicalInstruments(offset) {
   context.save();
   context.translate(offset, 0);
   drawArmillarySphere(220, 351, 27);
-  drawEnvironmentTelescope(
-    periscope.x,
-    periscope.y,
-    periscope.scale,
-    periscope.angle,
-    periscope.selected,
-  );
-  drawEnvironmentTelescope(871, 356, 0.72, -0.52);
+  for (const periscope of periscopes) {
+    periscope.draw();
+  }
   context.restore();
 }
 
@@ -1812,9 +1985,11 @@ function drawArmillarySphere(x, y, radius) {
   context.restore();
 }
 
-function drawEnvironmentTelescope(x, y, scale, angle, selected = false) {
+function drawEnvironmentTelescope(periscope, parallaxOffset = 0) {
+  const { x, y } = periscope.getPosition();
+  const { scale, angle, selected } = periscope;
   context.save();
-  context.translate(x, y);
+  context.translate(x + parallaxOffset, y);
   context.scale(scale, scale);
 
   context.strokeStyle = "#171d29";
@@ -1865,16 +2040,84 @@ function drawEnvironmentTelescope(x, y, scale, angle, selected = false) {
 
   if (selected) {
     context.save();
+    const feedbackPulse = Math.min(1, periscope.rotationFeedbackSeconds / 0.18);
     context.strokeStyle = "rgba(244, 201, 145, 0.9)";
     context.shadowColor = "rgba(244, 201, 145, 0.8)";
-    context.shadowBlur = 12;
+    context.shadowBlur = 12 + feedbackPulse * 12;
     context.lineWidth = 2;
     context.setLineDash([5, 4]);
     context.strokeRect(-69, -18, 128, 36);
+    context.setLineDash([]);
+    context.strokeStyle = "rgba(192, 230, 238, 0.95)";
+    context.shadowColor = "rgba(192, 230, 238, 0.8)";
+    context.lineWidth = 4;
+    context.beginPath();
+    context.moveTo(44, -6);
+    context.lineTo(56, 6);
+    context.stroke();
+    context.fillStyle = "#f4d2a4";
+    context.beginPath();
+    context.arc(0, 0, 5 + feedbackPulse * 2, 0, Math.PI * 2);
+    context.fill();
     context.restore();
   }
 
+  if (selected) {
+    drawPeriscopeDirectionGuide(periscope);
+  }
   context.restore();
+}
+
+function drawPeriscopeDirectionGuide(periscope) {
+  const mirrorX = 50;
+  const guideLength = 47;
+  const rotateDirectionToLocal = (direction) => ({
+    x:
+      direction.x * Math.cos(periscope.angle) +
+      direction.y * Math.sin(periscope.angle),
+    y:
+      -direction.x * Math.sin(periscope.angle) +
+      direction.y * Math.cos(periscope.angle),
+  });
+  const input = rotateDirectionToLocal(periscope.lightInputDirection);
+  const output = rotateDirectionToLocal(periscope.lightOutputDirection);
+
+  context.save();
+  context.lineWidth = 2;
+  context.setLineDash([4, 5]);
+  context.strokeStyle = "rgba(144, 202, 221, 0.55)";
+  context.beginPath();
+  context.moveTo(mirrorX + input.x * guideLength, input.y * guideLength);
+  context.lineTo(mirrorX, 0);
+  context.stroke();
+  context.setLineDash([]);
+  context.strokeStyle = "rgba(255, 213, 147, 0.86)";
+  context.beginPath();
+  context.moveTo(mirrorX, 0);
+  context.lineTo(mirrorX + output.x * guideLength, output.y * guideLength);
+  context.stroke();
+  drawDirectionArrow(
+    mirrorX + output.x * guideLength,
+    output.y * guideLength,
+    Math.atan2(output.y, output.x),
+  );
+  context.restore();
+}
+
+function drawDirectionArrow(x, y, angle) {
+  const arrowLength = 7;
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(
+    x - Math.cos(angle - 0.48) * arrowLength,
+    y - Math.sin(angle - 0.48) * arrowLength,
+  );
+  context.moveTo(x, y);
+  context.lineTo(
+    x - Math.cos(angle + 0.48) * arrowLength,
+    y - Math.sin(angle + 0.48) * arrowLength,
+  );
+  context.stroke();
 }
 
 function drawEnvironmentalFog(time, offset) {
@@ -2252,19 +2495,44 @@ window.eclipseGame = Object.freeze({
   }),
   periscope: Object.freeze({
     get selected() {
-      return periscope.selected;
+      return selectedPeriscope !== null;
     },
     get angle() {
-      return periscope.angle;
+      return (selectedPeriscope || periscopes[0]).angle;
     },
     get pivot() {
-      return Object.freeze(getPeriscopePivot());
+      return Object.freeze(
+        (selectedPeriscope || periscopes[0]).getPivot(
+          parallaxPosition.x * 0.76,
+        ),
+      );
     },
     select() {
-      setPeriscopeSelected(true);
+      selectPeriscope(selectedPeriscope || periscopes[0]);
     },
     deselect() {
-      setPeriscopeSelected(false);
+      selectPeriscope(null);
+    },
+    selectById(id) {
+      const target = periscopes.find((item) => item.id === id);
+      return target ? selectPeriscope(target) : false;
+    },
+    get all() {
+      return Object.freeze(
+        periscopes.map((item) =>
+          Object.freeze({
+            id: item.id,
+            name: item.name,
+            angle: item.angle,
+            selected: item.selected,
+            rotationLimits: item.rotationLimits,
+            lightInputDirection: item.lightInputDirection,
+            lightOutputDirection: item.lightOutputDirection,
+            pivot: Object.freeze(item.getPivot(parallaxPosition.x * 0.76)),
+            mirrorPoint: Object.freeze(item.getMirrorPoint(parallaxPosition.x * 0.76)),
+          }),
+        ),
+      );
     },
   }),
   get platforms() {
@@ -2424,14 +2692,6 @@ document.addEventListener("click", (event) => {
         announce("Expedition active. Move with A/D or the arrow keys, and jump with W, Up, or Space.");
       }
       break;
-    case "toggle-periscope":
-      setPeriscopeSelected(!periscope.selected);
-      announce(
-        periscope.selected
-          ? "Periscope selected. Hold Q or E to rotate it."
-          : "Periscope deselected.",
-      );
-      break;
     case "pause":
       if (gameEngine.transitionTo(GameState.PAUSED)) {
         announce("Expedition paused.");
@@ -2466,6 +2726,18 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const input = event.target;
+  if (
+    input instanceof HTMLSelectElement &&
+    input.matches('[data-action="select-periscope"]')
+  ) {
+    const selected = periscopes.find((item) => item.id === input.value) || null;
+    selectPeriscope(selected);
+    if (selected) {
+      announce(`${selected.name} selected. Hold Q or E to rotate it.`);
+    }
+    return;
+  }
+
   if (!(input instanceof HTMLInputElement) || input.type !== "checkbox" || !input.dataset.setting) {
     return;
   }
@@ -2565,16 +2837,16 @@ window.addEventListener("keydown", (event) => {
 
   if (event.code === "KeyQ" || event.code === "KeyE") {
     event.preventDefault();
-    if (!periscope.selected) {
+    if (!selectedPeriscope) {
       if (!event.repeat) {
-        announce("Select the periscope before rotating it.");
+        announce("Select a periscope before rotating it.");
       }
       return;
     }
     if (event.code === "KeyQ") {
-      periscope.rotateLeft = true;
+      selectedPeriscope.rotateCounterclockwise = true;
     } else {
-      periscope.rotateRight = true;
+      selectedPeriscope.rotateClockwise = true;
     }
     gameEngine.requestRender();
   }
@@ -2599,10 +2871,14 @@ window.addEventListener("keyup", (event) => {
     setPlayerInput(inputName, `key:${event.code}`, false);
   }
 
-  if (event.code === "KeyQ") {
-    periscope.rotateLeft = false;
-  } else if (event.code === "KeyE") {
-    periscope.rotateRight = false;
+  if (event.code === "KeyQ" || event.code === "KeyE") {
+    for (const periscope of periscopes) {
+      if (event.code === "KeyQ") {
+        periscope.rotateCounterclockwise = false;
+      } else {
+        periscope.rotateClockwise = false;
+      }
+    }
   }
 });
 
@@ -2643,21 +2919,24 @@ gameShell.addEventListener("pointermove", (event) => {
     return;
   }
 
-  if (periscope.draggingPointerId === event.pointerId) {
+  const draggedPeriscope = periscopes.find(
+    (item) => item.draggingPointerId === event.pointerId,
+  );
+  if (draggedPeriscope) {
     const point = scenePointFromPointer(event.clientX, event.clientY);
-    const pivot = getPeriscopePivot();
+    const pivot = draggedPeriscope.getPivot(parallaxPosition.x * 0.76);
     const pointerAngle = Math.atan2(point.y - pivot.y, point.x - pivot.x);
     const angleDelta = Math.atan2(
-      Math.sin(pointerAngle - periscope.dragStartPointerAngle),
-      Math.cos(pointerAngle - periscope.dragStartPointerAngle),
+      Math.sin(pointerAngle - draggedPeriscope.dragStartPointerAngle),
+      Math.cos(pointerAngle - draggedPeriscope.dragStartPointerAngle),
     );
-    periscope.angle = Math.max(
-      PERISCOPE_ANGLE_LIMITS.min,
-      Math.min(
-        PERISCOPE_ANGLE_LIMITS.max,
-        periscope.dragStartPeriscopeAngle + angleDelta,
-      ),
-    );
+    if (
+      draggedPeriscope.setAngle(
+        draggedPeriscope.dragStartPeriscopeAngle + angleDelta,
+      )
+    ) {
+      updatePeriscopeControls();
+    }
     gameEngine.requestRender();
     return;
   }
@@ -2685,26 +2964,35 @@ gameShell.addEventListener("pointerdown", (event) => {
   }
 
   const point = scenePointFromPointer(event.clientX, event.clientY);
-  if (!isPointerOnPeriscope(point)) {
-    setPeriscopeSelected(false);
+  const periscope = findPeriscopeAtPoint(point);
+  if (!periscope) {
+    selectPeriscope(null);
     return;
   }
 
-  setPeriscopeSelected(true);
+  selectPeriscope(periscope);
   periscope.draggingPointerId = event.pointerId;
-  const pivot = getPeriscopePivot();
-  periscope.dragStartPointerAngle = Math.atan2(point.y - pivot.y, point.x - pivot.x);
+  const pivot = periscope.getPivot(parallaxPosition.x * 0.76);
+  periscope.dragStartPointerAngle = Math.atan2(
+    point.y - pivot.y,
+    point.x - pivot.x,
+  );
   periscope.dragStartPeriscopeAngle = periscope.angle;
   gameShell.setPointerCapture(event.pointerId);
-  announce("Periscope selected. Drag to rotate or hold Q/E.");
+  announce(`${periscope.name} selected. Drag to rotate or hold Q/E.`);
 });
 
 function finishPeriscopeDrag(event) {
-  if (periscope.draggingPointerId !== event.pointerId) {
+  const draggedPeriscope = periscopes.find(
+    (item) => item.draggingPointerId === event.pointerId,
+  );
+  if (!draggedPeriscope) {
     return;
   }
-
-  stopPeriscopeDrag();
+  draggedPeriscope.draggingPointerId = null;
+  if (gameShell.hasPointerCapture(event.pointerId)) {
+    gameShell.releasePointerCapture(event.pointerId);
+  }
 }
 
 gameShell.addEventListener("pointerup", finishPeriscopeDrag);

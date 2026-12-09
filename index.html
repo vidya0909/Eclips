@@ -107,10 +107,20 @@
                 <button class="preview-button jump-control" type="button" data-player-input="jump">Jump</button>
               </div>
               <div class="periscope-controls">
-                <button class="preview-button" type="button" data-action="toggle-periscope" aria-pressed="false">Select periscope</button>
-                <output id="periscope-status" aria-live="polite">Click the telescope or select it here</output>
+                <label class="periscope-selector" for="periscope-selector">
+                  <span>Selected instrument</span>
+                  <select class="preview-button" id="periscope-selector" data-action="select-periscope">
+                    <option value="">Choose a periscope</option>
+                    <option value="west-gallery">West Gallery</option>
+                    <option value="east-gallery">East Gallery</option>
+                  </select>
+                </label>
+                <div class="periscope-readout">
+                  <span>ROTATION <output id="periscope-angle" aria-live="off">—</output></span>
+                </div>
+                <output id="periscope-status" aria-live="off">Select a telescope to see its rotation</output>
               </div>
-              <p class="gameplay-control-note">Keys: A/D or arrows; W/Up/Space to jump. Hold buttons or drag the telescope.</p>
+              <p class="gameplay-control-note">Keys: A/D or arrows; W/Up/Space to jump; Q/E to rotate. Click a telescope, then drag to adjust it.</p>
             </section>
             <section class="animation-preview" aria-label="Player character animation preview">
               <div class="animation-preview-heading">
@@ -222,9 +232,9 @@
                 <div class="control-row"><span class="key-group"><kbd>W</kbd><kbd>↑</kbd><kbd>SPACE</kbd></span><span>Jump (once per landing)</span></div>
                 <div class="control-row"><span class="key-group"><kbd>R</kbd></span><span>Restart level</span></div>
                 <div class="control-row"><span class="key-group"><kbd>P</kbd><kbd>ESC</kbd></span><span>Pause / resume</span></div>
-                <div class="control-row"><span class="key-group"><kbd>Q</kbd><kbd>E</kbd></span><span>Rotate selected periscope</span></div>
+                <div class="control-row"><span class="key-group"><kbd>Q</kbd><kbd>E</kbd></span><span>Rotate selected periscope counterclockwise / clockwise</span></div>
               </div>
-              <p class="phase-note">Mouse: hold the on-screen movement buttons, select the telescope, then drag to rotate it.</p>
+              <p class="phase-note">Mouse: hold the on-screen movement buttons. Click either telescope to select it, then drag to rotate it. Select a different instrument from the gameplay controls at any time.</p>
               <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
             </div>
           </section>

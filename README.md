@@ -93,9 +93,10 @@ Gravity, horizontal acceleration, speed limits, platform support, falling, and
 landing use the same fixed-size player hitbox. **R** restarts the level and
 **P** or **Escape** pauses and resumes.
 
-Select the periscope by clicking it in the scene or using the on-screen
-selection button. Hold **Q/E** to rotate it, or drag it with the mouse. On-screen
-hold buttons also provide pointer/touch movement and jumping controls.
+Select either periscope by clicking it in the scene or choosing it in the
+gameplay controls. Hold **Q/E** to rotate the selected instrument, or drag it
+with the mouse. On-screen hold buttons also provide pointer/touch movement and
+jumping controls.
 
 ## Phase 7 platforms and collisions
 
@@ -109,5 +110,14 @@ Grounded players are carried by moving platforms.
 
 The unstable bridge stores a two-second collapse delay for Phase 11; it remains
 solid in this phase. `window.eclipseGame.platforms` provides read-only platform
+
+## Phase 8 periscope rotation
+
+The West Gallery and East Gallery periscopes are independent, selectable
+instruments with individual rotation limits. The selected scope is highlighted
+in the scene and in the control panel, which shows its angle and the reflected
+light direction. Click and drag a scope or hold **Q/E** to rotate it; clicking
+empty scene space clears the selection. The faint direction guides describe
+light entering and leaving the selected mirror, but do not yet drive a puzzle. `window.eclipseGame.platforms` provides read-only platform
 snapshots, and `window.eclipseGame.player.supportPlatformId` reports the
 current supporting platform.
