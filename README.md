@@ -154,3 +154,12 @@ still above the gap. Pause stops the countdown, and restarting the level
 restores the platform and clears its timer. Other platforms are unaffected.
 The read-only `window.eclipseGame.platforms` snapshots expose each platform's
 collapse delay, triggered state, remaining time, and time since collapse.
+
+## Phase 12 Observatory Sentries
+
+Each level has its own deterministic sentry patrol routes and movement speeds.
+Sentries turn at platform-bounded patrol limits, animate as they walk, and
+show a detection indicator when the player is nearby. Touching a sentry ends
+the current attempt with a retry option. Sentry positions and patrol bounds
+are available in the read-only `window.eclipseGame.sentries` snapshots;
+`window.eclipseGame.levelId` identifies the active route set.

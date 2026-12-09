@@ -58,6 +58,62 @@ const LEVELS = [
   { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE" },
   { id: 3, title: "The Meridian Gate", subtitle: "THE MERIDIAN" },
 ];
+const SENTRY_ROUTES = Object.freeze({
+  1: Object.freeze([
+    Object.freeze({
+      id: "first-watch-gallery-sentry",
+      platformId: "central-gallery",
+      start: 0.1,
+      end: 0.48,
+      initial: 0.5,
+      speed: 34,
+    }),
+    Object.freeze({
+      id: "first-watch-lower-sentry",
+      platformId: "lower-gallery",
+      start: 0.18,
+      end: 0.76,
+      initial: 0.28,
+      speed: 26,
+    }),
+  ]),
+  2: Object.freeze([
+    Object.freeze({
+      id: "archive-west-sentry",
+      platformId: "west-landing",
+      start: 0.14,
+      end: 0.76,
+      initial: 0.48,
+      speed: 30,
+    }),
+    Object.freeze({
+      id: "archive-east-sentry",
+      platformId: "east-landing",
+      start: 0.18,
+      end: 0.82,
+      initial: 0.58,
+      speed: 42,
+    }),
+  ]),
+  3: Object.freeze([
+    Object.freeze({
+      id: "meridian-gallery-sentry",
+      platformId: "central-gallery",
+      start: 0.12,
+      end: 0.86,
+      initial: 0.34,
+      speed: 48,
+    }),
+    Object.freeze({
+      id: "meridian-lower-sentry",
+      platformId: "lower-gallery",
+      start: 0.3,
+      end: 0.88,
+      initial: 0.72,
+      speed: 36,
+    }),
+  ]),
+});
 const DEFAULT_SETTINGS = {
   masterVolume: 80,
   musicVolume: 65,
@@ -153,6 +209,10 @@ function createPlatformState(definition) {
 }
 
 const platforms = PLATFORM_DEFINITIONS.map(createPlatformState);
+let activeLevelId = 1;
+let sentries = [];
+const SENTRY_SIZE = Object.freeze({ width: 24, height: 42 });
+const SENTRY_DETECTION_RANGE = 142;
 const PERISCOPE_ROTATION_SPEED = 0.9;
 const PERISCOPE_MIRROR_HALF_LENGTH = 12;
 const LIGHT_RAY_EPSILON = 0.02;
@@ -551,6 +611,108 @@ let lightSimulation = {
 const activePlayerPointers = new Map();
 const activeKeyboardControlInputs = new Map();
 
+function resetSentries(levelId) {
+  const routes = SENTRY_ROUTES[levelId];
+  if (!routes) {
+    throw new Error(`No Observatory Sentry patrol routes are defined for level ${levelId}.`);
+  }
+
+  sentries = routes.map((route) => {
+    const platform = platforms.find((item) => item.id === route.platformId);
+    if (!platform || !platform.collidable) {
+      throw new Error(`Sentry route ${route.id} requires a collidable patrol platform.`);
+    }
+
+    const patrolStart = platform.originX + platform.width * route.start;
+    const patrolEnd = platform.originX + platform.width * route.end;
+    const minX = Math.max(
+      platform.originX + SENTRY_SIZE.width / 2,
+      Math.min(patrolStart, patrolEnd),
+    );
+    const maxX = Math.min(
+      platform.originX + platform.width - SENTRY_SIZE.width / 2,
+      Math.max(patrolStart, patrolEnd),
+    );
+    if (maxX <= minX) {
+      throw new Error(`Sentry route ${route.id} is too small for its patrol area.`);
+    }
+
+    return {
+      id: route.id,
+      platformId: platform.id,
+      x: minX + (maxX - minX) * route.initial,
+      minX,
+      maxX,
+      speed: route.speed,
+      direction: 1,
+      groundY: platform.y,
+      walkTime: 0,
+      alerted: false,
+    };
+  });
+}
+
+function updateSentries(deltaSeconds) {
+  const platformOffset = getPlatformOffset();
+  for (const sentry of sentries) {
+    const platform = platforms.find(
+      (item) => item.id === sentry.platformId && isCollidablePlatform(item),
+    );
+    if (!platform) {
+      sentry.alerted = false;
+      continue;
+    }
+
+    sentry.groundY = platform.y;
+    let nextX = sentry.x + sentry.direction * sentry.speed * deltaSeconds;
+    while (nextX < sentry.minX || nextX > sentry.maxX) {
+      if (nextX > sentry.maxX) {
+        nextX = sentry.maxX - (nextX - sentry.maxX);
+        sentry.direction = -1;
+      } else {
+        nextX = sentry.minX + (sentry.minX - nextX);
+        sentry.direction = 1;
+      }
+    }
+    sentry.x = nextX;
+    sentry.walkTime += deltaSeconds * sentry.speed / 24;
+    const screenX = sentry.x + platformOffset;
+    sentry.alerted =
+      Math.abs(playerCharacter.x - screenX) <= SENTRY_DETECTION_RANGE &&
+      Math.abs(playerCharacter.groundY - sentry.groundY) <= 92;
+  }
+}
+
+function checkSentryCollisions() {
+  const player = getPlayerHitbox();
+  const playerRight = player.x + player.width;
+  for (const sentry of sentries) {
+    const platform = platforms.find(
+      (item) => item.id === sentry.platformId && isCollidablePlatform(item),
+    );
+    if (!platform) {
+      continue;
+    }
+
+    const screenX = sentry.x + getPlatformOffset();
+    const sentryLeft = screenX - SENTRY_SIZE.width / 2;
+    const sentryRight = screenX + SENTRY_SIZE.width / 2;
+    const sentryTop = platform.y - SENTRY_SIZE.height;
+    if (
+      player.x < sentryRight &&
+      playerRight > sentryLeft &&
+      player.y < platform.y &&
+      player.y + player.height > sentryTop
+    ) {
+      if (gameEngine.transitionTo(GameState.GAME_OVER)) {
+        announce("An Observatory Sentry caught you. Retry the expedition to try again.");
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 function prepareCanvas() {
   const bounds = canvas.getBoundingClientRect();
   const viewportWidth = Math.max(1, bounds.width);
@@ -871,6 +1033,7 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawLightBeams(lightSimulation, time);
   drawAstronomicalInstruments(parallaxPosition.x * 0.76);
   drawStonePlatforms(parallaxPosition.x);
+  drawObservatorySentries();
   drawUmbraPenumbra(lightSimulation.shadow, time);
   drawDangerZones(lightSimulation.dangerZones, time);
   drawSafeCorridors(lightSimulation.corridors, time);
@@ -2391,6 +2554,7 @@ function clearPlayerInputs() {
 function resetPlayerCharacter() {
   clearPlayerInputs();
   resetPlatforms();
+  resetSentries(activeLevelId);
   playerCharacter.x = playerCharacter.spawnX;
   playerCharacter.groundY = playerCharacter.spawnGroundY;
   playerCharacter.velocityX = 0;
@@ -3134,6 +3298,159 @@ function drawStonePlatforms(offset) {
   context.restore();
 }
 
+function drawObservatorySentries() {
+  context.save();
+  context.translate(getPlatformOffset(), 0);
+  for (const sentry of sentries) {
+    const platform = platforms.find(
+      (item) => item.id === sentry.platformId && isCollidablePlatform(item),
+    );
+    if (!platform) {
+      continue;
+    }
+
+    drawSentryDetectionIndicator(sentry, platform);
+    drawObservatorySentry(sentry, platform);
+  }
+  context.restore();
+}
+
+function drawSentryDetectionIndicator(sentry, platform) {
+  if (!sentry.alerted) {
+    return;
+  }
+
+  const sentryX = sentry.x;
+  const sentryY = platform.y - 28;
+  const targetX = playerCharacter.x - getPlatformOffset();
+  const targetY = playerCharacter.groundY - 38;
+  context.save();
+  context.strokeStyle = "rgba(255, 142, 116, 0.62)";
+  context.fillStyle = "rgba(255, 142, 116, 0.12)";
+  context.lineWidth = 1;
+  context.setLineDash([4, 4]);
+  context.beginPath();
+  context.moveTo(sentryX, sentryY);
+  context.lineTo(targetX, targetY);
+  context.stroke();
+  context.setLineDash([]);
+
+  context.fillStyle = "#ff9379";
+  context.strokeStyle = "rgba(49, 18, 24, 0.94)";
+  context.lineWidth = 2.5;
+  context.font = "bold 12px sans-serif";
+  context.textAlign = "center";
+  context.strokeText("!", sentryX, platform.y - SENTRY_SIZE.height - 8);
+  context.fillText("!", sentryX, platform.y - SENTRY_SIZE.height - 8);
+  context.restore();
+}
+
+function drawObservatorySentry(sentry, platform) {
+  const stride = Math.sin(sentry.walkTime * Math.PI * 2);
+  const bodyBob = Math.abs(stride) * 1.2;
+  const facing = sentry.direction;
+  context.save();
+  context.translate(sentry.x, platform.y);
+  context.scale(facing, 1);
+
+  context.fillStyle = "rgba(5, 8, 14, 0.58)";
+  context.beginPath();
+  context.ellipse(0, 3, 17, 5, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.strokeStyle = "#222735";
+  context.lineWidth = 6;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(-5, -15 + bodyBob);
+  context.lineTo(-7 + stride * 3, -2);
+  context.moveTo(5, -15 + bodyBob);
+  context.lineTo(7 - stride * 3, -2);
+  context.stroke();
+  context.strokeStyle = "#a8876f";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(-7 + stride * 3, -2);
+  context.lineTo(-12 + stride * 3, -1);
+  context.moveTo(7 - stride * 3, -2);
+  context.lineTo(12 - stride * 3, -1);
+  context.stroke();
+
+  const armor = context.createLinearGradient(-10, -33, 11, -12);
+  armor.addColorStop(0, "#a78369");
+  armor.addColorStop(0.45, "#55505a");
+  armor.addColorStop(1, "#292d3a");
+  context.fillStyle = armor;
+  context.strokeStyle = "#171b27";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(-8, -34 + bodyBob);
+  context.lineTo(7, -34 + bodyBob);
+  context.lineTo(11, -18 + bodyBob);
+  context.lineTo(5, -12 + bodyBob);
+  context.lineTo(-8, -14 + bodyBob);
+  context.lineTo(-11, -24 + bodyBob);
+  context.closePath();
+  context.fill();
+  context.stroke();
+
+  context.strokeStyle = "rgba(220, 184, 141, 0.82)";
+  context.lineWidth = 1.5;
+  context.beginPath();
+  context.moveTo(-8, -29 + bodyBob);
+  context.lineTo(8, -29 + bodyBob);
+  context.moveTo(-4, -19 + bodyBob);
+  context.lineTo(5, -19 + bodyBob);
+  context.stroke();
+
+  context.fillStyle = "#b8916b";
+  context.beginPath();
+  context.arc(0, -39 + bodyBob, 7, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = "#272a38";
+  context.beginPath();
+  context.moveTo(-8, -40 + bodyBob);
+  context.lineTo(-6, -49 + bodyBob);
+  context.lineTo(0, -53 + bodyBob);
+  context.lineTo(7, -49 + bodyBob);
+  context.lineTo(8, -40 + bodyBob);
+  context.lineTo(3, -43 + bodyBob);
+  context.lineTo(-3, -43 + bodyBob);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = "rgba(207, 165, 121, 0.85)";
+  context.lineWidth = 1.4;
+  context.beginPath();
+  context.moveTo(-6, -48 + bodyBob);
+  context.lineTo(0, -52 + bodyBob);
+  context.lineTo(6, -48 + bodyBob);
+  context.stroke();
+
+  context.fillStyle = sentry.alerted ? "#ff8c70" : "#c7e2d9";
+  context.shadowColor = sentry.alerted ? "#ff604d" : "#84c8c0";
+  context.shadowBlur = sentry.alerted ? 9 : 5;
+  context.beginPath();
+  context.arc(4, -39 + bodyBob, 1.8, 0, Math.PI * 2);
+  context.fill();
+
+  context.strokeStyle = "#282b37";
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(-8, -31 + bodyBob);
+  context.lineTo(-12 - stride * 2, -21 + bodyBob);
+  context.moveTo(8, -31 + bodyBob);
+  context.lineTo(12 + stride * 2, -23 + bodyBob);
+  context.stroke();
+  context.strokeStyle = "#b88e6c";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(12 + stride * 2, -23 + bodyBob);
+  context.lineTo(14 + stride * 2, -20 + bodyBob);
+  context.stroke();
+
+  context.restore();
+}
+
 function drawUnstablePlatformWarning(platform, x, y, progress) {
   const remaining = Math.max(0, platform.collapseTimeRemaining);
   context.save();
@@ -3350,7 +3667,11 @@ function update(deltaSeconds) {
   }
 
   if (gameEngine.state === GameState.PLAYING) {
+    updateSentries(deltaSeconds);
     updatePlayerMovement(deltaSeconds);
+    if (gameEngine.state === GameState.PLAYING) {
+      checkSentryCollisions();
+    }
   }
   if (!reducedMotion || gameEngine.state === GameState.PLAYING) {
     updatePlayerAnimation(deltaSeconds);
@@ -3506,6 +3827,27 @@ const gameEngine = {
 
 window.eclipseGame = Object.freeze({
   states: GameState,
+  get levelId() {
+    return activeLevelId;
+  },
+  get sentries() {
+    const offset = getPlatformOffset();
+    return Object.freeze(
+      sentries.map((sentry) =>
+        Object.freeze({
+          id: sentry.id,
+          platformId: sentry.platformId,
+          x: sentry.x + offset,
+          minX: sentry.minX + offset,
+          maxX: sentry.maxX + offset,
+          speed: sentry.speed,
+          direction: sentry.direction,
+          groundY: sentry.groundY,
+          alerted: sentry.alerted,
+        }),
+      ),
+    );
+  },
   player: Object.freeze({
     animations: Object.freeze(Object.values(PLAYER_ANIMATIONS)),
     get animation() {
@@ -3725,6 +4067,7 @@ function beginLevel(levelId, isContinue) {
     return;
   }
 
+  activeLevelId = level.id;
   progress = {
     currentLevel: level.id,
     unlockedLevel: unlocked,
