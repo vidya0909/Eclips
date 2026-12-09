@@ -84,7 +84,55 @@
                 Environment preview only. Platforming will be added in a later phase.
               </p>
               <div class="screen-actions">
+                <button class="action-button" type="button" data-action="enter-level">Enter Observatory <span aria-hidden="true">→</span></button>
                 <button class="action-button" type="button" data-action="level-select">Level Selection <span aria-hidden="true">→</span></button>
+                <button class="text-button" type="button" data-action="main-menu">Return to Main Menu</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="screen screen-playing" id="screen-playing" aria-labelledby="playing-title" hidden>
+            <div class="playing-hud">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-line"></span> ENGINE ACTIVE</p>
+                <h2 id="playing-title">The First Watch</h2>
+              </div>
+              <button class="action-button" type="button" data-action="pause">Pause</button>
+            </div>
+            <p class="playing-note">Canvas loop running. Gameplay systems are not part of this phase.</p>
+          </section>
+
+          <section class="screen sub-screen" id="screen-paused" aria-labelledby="paused-title" hidden>
+            <div class="screen-card state-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> EXPEDITION ON HOLD</p>
+              <h2 id="paused-title">Paused</h2>
+              <p class="screen-description">The observatory is waiting for you.</p>
+              <div class="screen-actions">
+                <button class="action-button" type="button" data-action="resume">Resume</button>
+                <button class="text-button" type="button" data-action="main-menu">Return to Main Menu</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-won" aria-labelledby="won-title" hidden>
+            <div class="screen-card state-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> EXPEDITION COMPLETE</p>
+              <h2 id="won-title">The Watch Is Kept</h2>
+              <p class="screen-description">This completion screen is ready for future level objectives.</p>
+              <div class="screen-actions">
+                <button class="action-button" type="button" data-action="level-select">Level Selection</button>
+                <button class="text-button" type="button" data-action="main-menu">Return to Main Menu</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-game-over" aria-labelledby="game-over-title" hidden>
+            <div class="screen-card state-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> EXPEDITION INTERRUPTED</p>
+              <h2 id="game-over-title">The Night Returns</h2>
+              <p class="screen-description">This recovery screen is ready for future gameplay systems.</p>
+              <div class="screen-actions">
+                <button class="action-button" type="button" data-action="retry">Retry Level</button>
                 <button class="text-button" type="button" data-action="main-menu">Return to Main Menu</button>
               </div>
             </div>
@@ -133,9 +181,9 @@
               <div class="control-list">
                 <div class="control-row"><span class="key-group"><kbd>A</kbd><kbd>D</kbd><span>or</span><kbd>←</kbd><kbd>→</kbd></span><span>Move</span></div>
                 <div class="control-row"><span class="key-group"><kbd>SPACE</kbd></span><span>Jump</span></div>
-                <div class="control-row"><span class="key-group"><kbd>ESC</kbd></span><span>Return to menu</span></div>
+                <div class="control-row"><span class="key-group"><kbd>ESC</kbd></span><span>Pause / resume the expedition</span></div>
               </div>
-              <p class="phase-note">Movement and jumping controls will become active when gameplay is implemented.</p>
+              <p class="phase-note">Escape works with the game-state engine. Movement and jumping will become active when gameplay is implemented.</p>
               <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
             </div>
           </section>

@@ -316,6 +316,48 @@ h1 span {
   animation: rise-in 300ms ease both;
 }
 
+.screen-playing {
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 22px 0;
+  pointer-events: none;
+}
+
+.playing-hud {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  pointer-events: auto;
+}
+
+.playing-hud .eyebrow {
+  margin-bottom: 8px;
+}
+
+.playing-hud h2 {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.8vw, 2.2rem);
+  text-shadow: 0 2px 16px rgb(0 0 0 / 55%);
+}
+
+.playing-note {
+  align-self: flex-start;
+  max-width: 340px;
+  margin: 0;
+  padding: 10px 13px;
+  border-left: 2px solid var(--accent);
+  background: rgb(8 12 21 / 76%);
+  color: #e0d9d1;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  pointer-events: auto;
+}
+
+.state-card {
+  width: min(500px, 100%);
+}
+
 .screen-card {
   width: min(520px, 100%);
   padding: clamp(22px, 3.2vw, 38px);
@@ -719,6 +761,24 @@ kbd {
   .sub-screen {
     align-items: center;
     padding: 12px 0;
+  }
+
+  .screen-playing {
+    padding: 18px 0;
+  }
+
+  .playing-hud {
+    gap: 12px;
+  }
+
+  .playing-hud .action-button {
+    min-height: 39px;
+    padding: 0 13px;
+  }
+
+  .playing-note {
+    max-width: 260px;
+    font-size: 0.72rem;
   }
 
   .screen-card {

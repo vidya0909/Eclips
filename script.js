@@ -26,6 +26,33 @@ const WIDTH = 960;
 const HEIGHT = 540;
 const PROGRESS_KEY = "eclipse-periscope-progress";
 const SETTINGS_KEY = "eclipse-periscope-settings";
+const GameState = Object.freeze({
+  MENU: "MENU",
+  LEVEL_SELECT: "LEVEL_SELECT",
+  LEVEL_INTRO: "LEVEL_INTRO",
+  PLAYING: "PLAYING",
+  PAUSED: "PAUSED",
+  WON: "WON",
+  GAME_OVER: "GAME_OVER",
+});
+const STATE_SCREENS = Object.freeze({
+  [GameState.MENU]: "screen-menu",
+  [GameState.LEVEL_SELECT]: "screen-level-select",
+  [GameState.LEVEL_INTRO]: "screen-level",
+  [GameState.PLAYING]: "screen-playing",
+  [GameState.PAUSED]: "screen-paused",
+  [GameState.WON]: "screen-won",
+  [GameState.GAME_OVER]: "screen-game-over",
+});
+const ALLOWED_TRANSITIONS = {
+  [GameState.MENU]: new Set([GameState.LEVEL_SELECT, GameState.LEVEL_INTRO]),
+  [GameState.LEVEL_SELECT]: new Set([GameState.MENU, GameState.LEVEL_INTRO]),
+  [GameState.LEVEL_INTRO]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.PLAYING]),
+  [GameState.PLAYING]: new Set([GameState.MENU, GameState.PAUSED, GameState.WON, GameState.GAME_OVER]),
+  [GameState.PAUSED]: new Set([GameState.MENU, GameState.PLAYING]),
+  [GameState.WON]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.LEVEL_INTRO]),
+  [GameState.GAME_OVER]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.LEVEL_INTRO, GameState.PLAYING]),
+};
 const LEVELS = [
   { id: 1, title: "The First Watch", subtitle: "FIRST LIGHT" },
   { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE" },
@@ -126,7 +153,7 @@ if (progress !== null && !isValidProgress(progress)) {
 }
 
 let settings = loadSettings(readStoredJson(SETTINGS_KEY));
-let sceneAnimationFrame = null;
+let activeScreenId = STATE_SCREENS[GameState.MENU];
 let parallaxTarget = { x: 0, y: 0 };
 let parallaxPosition = { x: 0, y: 0 };
 const reducedMotionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -140,16 +167,31 @@ const dustMotes = Array.from({ length: 58 }, (_, index) => ({
 }));
 
 function prepareCanvas() {
-  const pixelRatio = window.devicePixelRatio || 1;
-  const backingWidth = Math.round(WIDTH * pixelRatio);
-  const backingHeight = Math.round(HEIGHT * pixelRatio);
+  const bounds = canvas.getBoundingClientRect();
+  const viewportWidth = Math.max(1, bounds.width);
+  const viewportHeight = Math.max(1, bounds.height);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const backingWidth = Math.round(viewportWidth * pixelRatio);
+  const backingHeight = Math.round(viewportHeight * pixelRatio);
 
   if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
     canvas.width = backingWidth;
     canvas.height = backingHeight;
   }
 
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  const scale = Math.max(viewportWidth / WIDTH, viewportHeight / HEIGHT);
+  const focusX = window.innerWidth <= 760 ? 650 : WIDTH / 2;
+  const offsetX = viewportWidth / 2 - focusX * scale;
+  const offsetY = viewportHeight / 2 - (HEIGHT / 2) * scale;
+  context.setTransform(
+    pixelRatio * scale,
+    0,
+    0,
+    pixelRatio * scale,
+    pixelRatio * offsetX,
+    pixelRatio * offsetY,
+  );
+  context.imageSmoothingEnabled = true;
 }
 
 function drawMenuScene() {
@@ -953,45 +995,39 @@ function prefersReducedMotion() {
   return settings.reducedMotion || reducedMotionPreference.matches;
 }
 
-function renderActiveScene(time) {
-  sceneAnimationFrame = null;
-  const environmentActive = document.getElementById("screen-level").classList.contains("is-active");
+function isEnvironmentState(state) {
+  return [
+    GameState.LEVEL_INTRO,
+    GameState.PLAYING,
+    GameState.PAUSED,
+    GameState.WON,
+    GameState.GAME_OVER,
+  ].includes(state);
+}
 
-  if (!environmentActive) {
-    drawMenuScene();
+function update(deltaSeconds) {
+  if (gameEngine.state !== GameState.LEVEL_INTRO && gameEngine.state !== GameState.PLAYING) {
     return;
   }
 
   if (prefersReducedMotion()) {
     parallaxPosition = { ...parallaxTarget };
-  } else {
-    parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * 0.045;
-    parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * 0.045;
+    return;
   }
 
-  drawEnvironmentScene(time);
-  if (!prefersReducedMotion()) {
-    sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
-  }
+  gameEngine.elapsedTime += deltaSeconds;
+  const easing = 1 - Math.exp(-10 * deltaSeconds);
+  parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * easing;
+  parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * easing;
 }
 
-function updateSceneForScreen(screenId) {
-  const environmentActive = screenId === "screen-level";
-  gameShell.classList.toggle("environment-scene", environmentActive);
-
-  if (environmentActive) {
-    if (sceneAnimationFrame === null) {
-      sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
-    }
+function draw() {
+  if (isEnvironmentState(gameEngine.state)) {
+    drawEnvironmentScene(gameEngine.elapsedTime * 1000);
   } else {
-    if (sceneAnimationFrame !== null) {
-      window.cancelAnimationFrame(sceneAnimationFrame);
-      sceneAnimationFrame = null;
-    }
-    parallaxTarget = { x: 0, y: 0 };
-    parallaxPosition = { x: 0, y: 0 };
     drawMenuScene();
   }
+  gameEngine.renderDirty = false;
 }
 
 function showScreen(screenId) {
@@ -1011,13 +1047,140 @@ function showScreen(screenId) {
     throw new Error(`Unknown menu screen: ${screenId}`);
   }
 
-  updateSceneForScreen(screenId);
+  activeScreenId = screenId;
+  gameShell.classList.toggle("environment-scene", isEnvironmentState(gameEngine.state));
+  gameEngine.requestRender();
 
   const heading = activeScreen.querySelector("h1, h2");
   if (heading) {
     heading.focus({ preventScroll: true });
   }
 }
+
+function showMenuPanel(screenId) {
+  const menuPanels = ["screen-menu", "screen-how-to", "screen-settings"];
+  if (gameEngine.state !== GameState.MENU || !menuPanels.includes(screenId)) {
+    announce("That menu screen is not available from the current game state.");
+    return false;
+  }
+
+  showScreen(screenId);
+  return true;
+}
+
+const gameEngine = {
+  state: GameState.MENU,
+  running: false,
+  frameId: null,
+  lastTimestamp: null,
+  elapsedTime: 0,
+  renderDirty: true,
+
+  start() {
+    if (this.running) {
+      return false;
+    }
+
+    this.running = true;
+    this.lastTimestamp = null;
+    this.requestFrame();
+    return true;
+  },
+
+  stop() {
+    if (!this.running) {
+      return false;
+    }
+
+    this.running = false;
+    if (this.frameId !== null) {
+      window.cancelAnimationFrame(this.frameId);
+      this.frameId = null;
+    }
+    this.lastTimestamp = null;
+    return true;
+  },
+
+  requestFrame() {
+    if (!this.running || document.hidden || this.frameId !== null) {
+      return;
+    }
+
+    this.frameId = window.requestAnimationFrame((timestamp) => this.frame(timestamp));
+  },
+
+  requestRender() {
+    this.renderDirty = true;
+    this.requestFrame();
+  },
+
+  frame(timestamp) {
+    this.frameId = null;
+    if (!this.running || document.hidden) {
+      this.lastTimestamp = null;
+      return;
+    }
+
+    const elapsed = this.lastTimestamp === null ? 0 : (timestamp - this.lastTimestamp) / 1000;
+    const deltaSeconds = Math.min(Math.max(elapsed, 0), 0.05);
+    this.lastTimestamp = timestamp;
+
+    update(deltaSeconds);
+    if (this.renderDirty || this.shouldAnimate()) {
+      draw();
+    }
+    if (this.shouldAnimate()) {
+      this.requestFrame();
+    }
+  },
+
+  shouldAnimate() {
+    return (
+      !document.hidden &&
+      !prefersReducedMotion() &&
+      (this.state === GameState.LEVEL_INTRO || this.state === GameState.PLAYING)
+    );
+  },
+
+  transitionTo(nextState) {
+    if (!Object.values(GameState).includes(nextState)) {
+      announce(`Unknown game state: ${String(nextState)}.`);
+      return false;
+    }
+
+    if (!ALLOWED_TRANSITIONS[this.state].has(nextState)) {
+      announce(`Cannot transition from ${this.state} to ${nextState}.`);
+      return false;
+    }
+
+    this.state = nextState;
+    this.lastTimestamp = null;
+    if (nextState === GameState.LEVEL_INTRO) {
+      this.elapsedTime = 0;
+      parallaxTarget = { x: 0, y: 0 };
+      parallaxPosition = { x: 0, y: 0 };
+    }
+    document.body.dataset.gameState = nextState;
+    showScreen(STATE_SCREENS[nextState]);
+    return true;
+  },
+};
+
+window.eclipseGame = Object.freeze({
+  states: GameState,
+  get state() {
+    return gameEngine.state;
+  },
+  get running() {
+    return gameEngine.running;
+  },
+  get framePending() {
+    return gameEngine.frameId !== null;
+  },
+  transitionTo(nextState) {
+    return gameEngine.transitionTo(nextState);
+  },
+});
 
 function updateContinueButton() {
   const continueButton = document.querySelector('[data-action="continue"]');
@@ -1054,7 +1217,7 @@ function beginLevel(levelId, isContinue) {
       : "Your first route through the ancient observatory is ready.";
 
   updateContinueButton();
-  showScreen("screen-level");
+  gameEngine.transitionTo(GameState.LEVEL_INTRO);
   announce(`${isContinue ? "Resuming" : "Opened"} ${level.title}.`);
 }
 
@@ -1104,17 +1267,39 @@ document.addEventListener("click", (event) => {
       }
       break;
     case "level-select":
-      showScreen("screen-level-select");
+      gameEngine.transitionTo(GameState.LEVEL_SELECT);
       break;
     case "how-to":
-      showScreen("screen-how-to");
+      showMenuPanel("screen-how-to");
       break;
     case "settings":
       applySettingsToForm();
-      showScreen("screen-settings");
+      showMenuPanel("screen-settings");
       break;
     case "main-menu":
-      showScreen("screen-menu");
+      if (gameEngine.state === GameState.MENU) {
+        showMenuPanel("screen-menu");
+      } else {
+        gameEngine.transitionTo(GameState.MENU);
+      }
+      break;
+    case "enter-level":
+      if (gameEngine.transitionTo(GameState.PLAYING)) {
+        announce("Canvas engine active. Gameplay mechanics are not implemented yet.");
+      }
+      break;
+    case "pause":
+      if (gameEngine.transitionTo(GameState.PAUSED)) {
+        announce("Expedition paused.");
+      }
+      break;
+    case "resume":
+      if (gameEngine.transitionTo(GameState.PLAYING)) {
+        announce("Expedition resumed.");
+      }
+      break;
+    case "retry":
+      beginLevel(progress === null ? 1 : progress.currentLevel, false);
       break;
     default:
       throw new Error(`Unknown menu action: ${button.dataset.action}`);
@@ -1152,14 +1337,27 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
-  const activeScreen = document.querySelector(".screen.is-active");
-  if (activeScreen && activeScreen.id !== "screen-menu") {
-    showScreen("screen-menu");
+  switch (gameEngine.state) {
+    case GameState.PLAYING:
+      gameEngine.transitionTo(GameState.PAUSED);
+      announce("Expedition paused.");
+      break;
+    case GameState.PAUSED:
+      gameEngine.transitionTo(GameState.PLAYING);
+      announce("Expedition resumed.");
+      break;
+    case GameState.MENU:
+      if (activeScreenId !== STATE_SCREENS[GameState.MENU]) {
+        showMenuPanel(STATE_SCREENS[GameState.MENU]);
+      }
+      break;
+    default:
+      gameEngine.transitionTo(GameState.MENU);
   }
 });
 
 gameShell.addEventListener("pointermove", (event) => {
-  if (!document.getElementById("screen-level").classList.contains("is-active")) {
+  if (gameEngine.state !== GameState.LEVEL_INTRO && gameEngine.state !== GameState.PLAYING) {
     return;
   }
 
@@ -1169,35 +1367,44 @@ gameShell.addEventListener("pointermove", (event) => {
     y: ((event.clientY - bounds.top) / bounds.height - 0.5) * 14,
   };
 
-  if (prefersReducedMotion()) {
-    renderActiveScene(performance.now());
-  }
+  gameEngine.requestRender();
 });
 
 gameShell.addEventListener("pointerleave", () => {
   parallaxTarget = { x: 0, y: 0 };
-  if (prefersReducedMotion() && document.getElementById("screen-level").classList.contains("is-active")) {
-    renderActiveScene(performance.now());
+  if (gameEngine.state === GameState.LEVEL_INTRO || gameEngine.state === GameState.PLAYING) {
+    gameEngine.requestRender();
   }
 });
 
 window.addEventListener("resize", () => {
-  if (document.getElementById("screen-level").classList.contains("is-active")) {
-    drawEnvironmentScene(performance.now());
-  } else {
-    drawMenuScene();
-  }
+  gameEngine.requestRender();
 });
 
 reducedMotionPreference.addEventListener("change", () => {
-  if (document.getElementById("screen-level").classList.contains("is-active")) {
-    if (sceneAnimationFrame !== null) {
-      window.cancelAnimationFrame(sceneAnimationFrame);
+  gameEngine.requestRender();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (gameEngine.frameId !== null) {
+      window.cancelAnimationFrame(gameEngine.frameId);
+      gameEngine.frameId = null;
     }
-    sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
+    gameEngine.lastTimestamp = null;
+  } else {
+    gameEngine.requestRender();
   }
 });
 
-drawMenuScene();
+if ("ResizeObserver" in window) {
+  const canvasResizeObserver = new ResizeObserver(() => {
+    gameEngine.requestRender();
+  });
+  canvasResizeObserver.observe(gameShell);
+}
+
 applySettingsToForm();
 updateContinueButton();
+document.body.dataset.gameState = gameEngine.state;
+gameEngine.start();
