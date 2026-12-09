@@ -53,10 +53,437 @@ const ALLOWED_TRANSITIONS = {
   [GameState.WON]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.LEVEL_INTRO]),
   [GameState.GAME_OVER]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.LEVEL_INTRO, GameState.PLAYING]),
 };
+function makeLevelPlatforms(customPlatforms) {
+  return [
+    { id: "observatory-floor", type: "stone", x: 0, y: 442, width: WIDTH, height: 98, collidable: true },
+    ...customPlatforms,
+  ];
+}
+
+function makePeriscope(id, name, x, y, angle = -0.65) {
+  return {
+    id,
+    name,
+    x,
+    y,
+    mobilePosition: { x: x + 120, y: y - 30 },
+    mobileScale: 0.45,
+    scale: 0.82,
+    angle,
+    limits: { min: -1.45, max: 0.45 },
+    lightInputDirection: { x: 1, y: 0 },
+  };
+}
+
 const LEVELS = [
-  { id: 1, title: "The First Watch", subtitle: "FIRST LIGHT", eclipseSpeed: 0.035 },
-  { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE", eclipseSpeed: 0.055 },
-  { id: 3, title: "The Meridian Gate", subtitle: "THE MERIDIAN", eclipseSpeed: 0.075 },
+  {
+    id: 1,
+    title: "The First Reflection",
+    subtitle: "FIRST LIGHT",
+    difficulty: "Tutorial",
+    objective: "Rotate the periscope to illuminate the exit perch, cross the collapsing bridge, and avoid the sentry.",
+    hazards: "1 Observatory Sentry, 1 Two-Second Collapsing Bridge",
+    completionCondition: "Align light on the exit perch and reach the exit.",
+    eclipseSpeed: 0.025,
+    spawn: { x: 96, groundY: 437 },
+    exit: { platformId: "narrow-perch", x: 651, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -35, y: 437, width: 264, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 263, y: 395, width: 221, height: 57, collidable: true },
+      { id: "central-gallery", type: "stone", x: 521, y: 356, width: 224, height: 59, collidable: true },
+      { id: "fractured-bridge", type: "unstable", x: 505, y: 284, width: 90, height: 22, collidable: true, collapseDelaySeconds: 2 },
+      { id: "narrow-perch", type: "narrow", x: 620, y: 266, width: 62, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "West Gallery", 345, 260, -0.755),
+      makePeriscope("east-gallery", "East Gallery", 495, 252, -0.52),
+    ],
+    sentries: [
+      { id: "l1-sentry", platformId: "lower-gallery", start: 0.18, end: 0.82, initial: 0.55, speed: 28 },
+    ],
+  },
+  {
+    id: 2,
+    title: "Twin Eclipse",
+    subtitle: "SPLIT LANES",
+    difficulty: "Easy",
+    objective: "Navigate the split-lane observatory, align twin periscopes, and reach the upper eastern exit.",
+    hazards: "2 Observatory Sentries, Moving Balcony",
+    completionCondition: "Illuminate the east perch and reach the exit.",
+    eclipseSpeed: 0.035,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "east-perch", x: 810, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 230, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 240, y: 392, width: 210, height: 57, collidable: true },
+      { id: "moving-balcony", type: "moving", x: 470, y: 340, width: 92, height: 14, collidable: true, motion: { axis: "x", amplitude: 36, period: 4.0, phase: 0 } },
+      { id: "east-landing", type: "stone", x: 610, y: 356, width: 200, height: 59, collidable: true },
+      { id: "east-perch", type: "narrow", x: 775, y: 280, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "West Lens", 320, 255, -0.7),
+      makePeriscope("east-gallery", "East Lens", 520, 240, -0.45),
+    ],
+    sentries: [
+      { id: "l2-s1", platformId: "lower-gallery", start: 0.15, end: 0.85, initial: 0.3, speed: 32 },
+      { id: "l2-s2", platformId: "east-landing", start: 0.15, end: 0.85, initial: 0.7, speed: 36 },
+    ],
+  },
+  {
+    id: 3,
+    title: "The Shadow Passage",
+    subtitle: "MOVING PENUMBRA",
+    difficulty: "Easy",
+    objective: "Time your movement with the sweeping penumbra and align the periscope to unlock the passage.",
+    hazards: "Sweeping Penumbra, 2 Sentries",
+    completionCondition: "Reach the illuminated exit before totality.",
+    eclipseSpeed: 0.045,
+    spawn: { x: 90, groundY: 437 },
+    exit: { platformId: "shadow-perch", x: 700, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 220, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 230, y: 386, width: 230, height: 57, collidable: true },
+      { id: "central-gallery", type: "stone", x: 490, y: 336, width: 210, height: 59, collidable: true },
+      { id: "shadow-perch", type: "narrow", x: 665, y: 266, width: 72, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Passage Lens", 350, 248, -0.8),
+      makePeriscope("east-gallery", "Relay Lens", 510, 236, -0.5),
+    ],
+    sentries: [
+      { id: "l3-s1", platformId: "lower-gallery", start: 0.12, end: 0.88, initial: 0.4, speed: 34 },
+      { id: "l3-s2", platformId: "central-gallery", start: 0.15, end: 0.85, initial: 0.6, speed: 38 },
+    ],
+  },
+  {
+    id: 4,
+    title: "The Falling Balcony",
+    subtitle: "UNSTABLE STONE",
+    difficulty: "Normal",
+    objective: "Cross consecutive two-second collapsing balconies and align the upper periscope.",
+    hazards: "3 Collapsing Balconies, 1 Sentry",
+    completionCondition: "Illuminate the exit perch and land safely.",
+    eclipseSpeed: 0.045,
+    spawn: { x: 85, groundY: 437 },
+    exit: { platformId: "balcony-exit", x: 790, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 210, height: 61, collidable: true },
+      { id: "bridge-1", type: "unstable", x: 220, y: 388, width: 94, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "bridge-2", type: "unstable", x: 355, y: 342, width: 94, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 490, y: 312, width: 170, height: 50, collidable: true },
+      { id: "bridge-3", type: "unstable", x: 680, y: 278, width: 80, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "balcony-exit", type: "narrow", x: 760, y: 252, width: 68, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Balcony Lens", 360, 232, -0.7),
+      makePeriscope("east-gallery", "Upper Lens", 530, 224, -0.42),
+    ],
+    sentries: [
+      { id: "l4-s1", platformId: "central-gallery", start: 0.15, end: 0.85, initial: 0.5, speed: 36 },
+    ],
+  },
+  {
+    id: 5,
+    title: "The Watcher's Hall",
+    subtitle: "SENTRY PATROL",
+    difficulty: "Normal",
+    objective: "Evade three patrolling Observatory Sentries while aligning the hall's periscopes.",
+    hazards: "3 Observatory Sentries, Eclipse Cycle",
+    completionCondition: "Reach the illuminated exit perch.",
+    eclipseSpeed: 0.05,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "hall-exit", x: 830, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 220, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 230, y: 392, width: 230, height: 57, collidable: true },
+      { id: "central-gallery", type: "stone", x: 490, y: 348, width: 230, height: 59, collidable: true },
+      { id: "east-landing", type: "stone", x: 745, y: 304, width: 160, height: 55, collidable: true },
+      { id: "hall-exit", type: "narrow", x: 795, y: 242, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Hall West", 340, 250, -0.72),
+      makePeriscope("east-gallery", "Hall East", 560, 234, -0.48),
+    ],
+    sentries: [
+      { id: "l5-s1", platformId: "lower-gallery", start: 0.12, end: 0.88, initial: 0.25, speed: 38 },
+      { id: "l5-s2", platformId: "central-gallery", start: 0.14, end: 0.86, initial: 0.75, speed: 44 },
+      { id: "l5-s3", platformId: "east-landing", start: 0.15, end: 0.85, initial: 0.5, speed: 36 },
+    ],
+  },
+  {
+    id: 6,
+    title: "Mirror Labyrinth",
+    subtitle: "REFRACTION",
+    difficulty: "Normal",
+    objective: "Chain light through three periscopes to illuminate the hidden upper perch.",
+    hazards: "3 Periscopes, Moving Platform, 2 Sentries",
+    completionCondition: "Align the mirror chain onto the exit.",
+    eclipseSpeed: 0.052,
+    spawn: { x: 85, groundY: 437 },
+    exit: { platformId: "labyrinth-exit", x: 640, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 220, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 230, y: 388, width: 220, height: 57, collidable: true },
+      { id: "moving-balcony", type: "moving", x: 470, y: 334, width: 96, height: 14, collidable: true, motion: { axis: "x", amplitude: 42, period: 3.8, phase: 0 } },
+      { id: "labyrinth-exit", type: "narrow", x: 605, y: 266, width: 72, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Mirror A", 310, 255, -0.78),
+      makePeriscope("mid-gallery", "Mirror B", 440, 232, -0.58),
+      makePeriscope("east-gallery", "Mirror C", 560, 218, -0.4),
+    ],
+    sentries: [
+      { id: "l6-s1", platformId: "lower-gallery", start: 0.14, end: 0.86, initial: 0.5, speed: 40 },
+    ],
+  },
+  {
+    id: 7,
+    title: "The Darkening Dome",
+    subtitle: "FAST ECLIPSE",
+    difficulty: "Normal",
+    objective: "React quickly to faster eclipse cycles and shifting shadow boundaries.",
+    hazards: "Fast Eclipse Cycle, Collapsing Bridge, 2 Sentries",
+    completionCondition: "Reach the illuminated exit between totalities.",
+    eclipseSpeed: 0.072,
+    spawn: { x: 90, groundY: 437 },
+    exit: { platformId: "dome-exit", x: 745, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 220, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 235, y: 384, width: 210, height: 57, collidable: true },
+      { id: "fractured-bridge", type: "unstable", x: 475, y: 332, width: 92, height: 22, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 595, y: 300, width: 160, height: 52, collidable: true },
+      { id: "dome-exit", type: "narrow", x: 710, y: 242, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Dome West", 340, 248, -0.72),
+      makePeriscope("east-gallery", "Dome East", 525, 228, -0.46),
+    ],
+    sentries: [
+      { id: "l7-s1", platformId: "lower-gallery", start: 0.15, end: 0.85, initial: 0.35, speed: 42 },
+      { id: "l7-s2", platformId: "central-gallery", start: 0.15, end: 0.85, initial: 0.65, speed: 44 },
+    ],
+  },
+  {
+    id: 8,
+    title: "The Sentry Crossing",
+    subtitle: "HIGH ALERT",
+    difficulty: "Hard",
+    objective: "Cross a heavily guarded observatory wing with overlapping sentry patrols.",
+    hazards: "4 Observatory Sentries, Moving Balcony",
+    completionCondition: "Reach the eastern exit without being caught.",
+    eclipseSpeed: 0.058,
+    spawn: { x: 75, groundY: 437 },
+    exit: { platformId: "crossing-exit", x: 840, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 200, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 210, y: 392, width: 230, height: 57, collidable: true },
+      { id: "central-gallery", type: "stone", x: 470, y: 348, width: 230, height: 59, collidable: true },
+      { id: "east-landing", type: "stone", x: 730, y: 302, width: 180, height: 55, collidable: true },
+      { id: "crossing-exit", type: "narrow", x: 805, y: 238, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Watch West", 350, 248, -0.74),
+      makePeriscope("east-gallery", "Watch East", 560, 232, -0.44),
+    ],
+    sentries: [
+      { id: "l8-s1", platformId: "lower-gallery", start: 0.1, end: 0.55, initial: 0.2, speed: 46 },
+      { id: "l8-s2", platformId: "lower-gallery", start: 0.5, end: 0.9, initial: 0.8, speed: 46 },
+      { id: "l8-s3", platformId: "central-gallery", start: 0.12, end: 0.88, initial: 0.5, speed: 52 },
+      { id: "l8-s4", platformId: "east-landing", start: 0.15, end: 0.85, initial: 0.4, speed: 44 },
+    ],
+  },
+  {
+    id: 9,
+    title: "The Narrow Horizon",
+    subtitle: "PRECISION",
+    difficulty: "Hard",
+    objective: "Leap across narrow stone perches and align the beam with surgical precision.",
+    hazards: "Narrow Perches, Collapsing Bridge, 2 Sentries",
+    completionCondition: "Land on the final narrow perch while illuminated.",
+    eclipseSpeed: 0.06,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "horizon-exit", x: 800, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 190, height: 61, collidable: true },
+      { id: "perch-1", type: "narrow", x: 215, y: 384, width: 74, height: 18, collidable: true },
+      { id: "perch-2", type: "narrow", x: 335, y: 336, width: 74, height: 18, collidable: true },
+      { id: "fractured-bridge", type: "unstable", x: 455, y: 292, width: 84, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 580, y: 280, width: 140, height: 42, collidable: true },
+      { id: "horizon-exit", type: "narrow", x: 765, y: 234, width: 68, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Horizon A", 355, 232, -0.7),
+      makePeriscope("east-gallery", "Horizon B", 545, 214, -0.42),
+    ],
+    sentries: [
+      { id: "l9-s1", platformId: "central-gallery", start: 0.15, end: 0.85, initial: 0.5, speed: 48 },
+    ],
+  },
+  {
+    id: 10,
+    title: "The Golden Alignment",
+    subtitle: "CONVERGENCE",
+    difficulty: "Hard",
+    objective: "Coordinate three periscopes across collapsing bridges and moving shadows.",
+    hazards: "3 Periscopes, 2 Collapsing Bridges, Fast Eclipse",
+    completionCondition: "Illuminate and reach the golden perch.",
+    eclipseSpeed: 0.075,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "golden-exit", x: 790, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 200, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 215, y: 386, width: 190, height: 57, collidable: true },
+      { id: "bridge-1", type: "unstable", x: 435, y: 340, width: 88, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "bridge-2", type: "unstable", x: 555, y: 296, width: 88, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "golden-exit", type: "narrow", x: 755, y: 252, width: 72, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Gold West", 315, 250, -0.76),
+      makePeriscope("mid-gallery", "Gold Mid", 455, 230, -0.55),
+      makePeriscope("east-gallery", "Gold East", 590, 216, -0.38),
+    ],
+    sentries: [
+      { id: "l10-s1", platformId: "lower-gallery", start: 0.15, end: 0.85, initial: 0.4, speed: 50 },
+    ],
+  },
+  {
+    id: 11,
+    title: "The Celestial Tower",
+    subtitle: "ASCENT",
+    difficulty: "Hard",
+    objective: "Climb the vertical observatory balconies and illuminate the summit.",
+    hazards: "Vertical Platforming, Moving Balcony, 2 Sentries",
+    completionCondition: "Reach the summit perch.",
+    eclipseSpeed: 0.065,
+    spawn: { x: 110, groundY: 437 },
+    exit: { platformId: "tower-summit", x: 540, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: 40, y: 437, width: 220, height: 61, collidable: true },
+      { id: "tier-1", type: "stone", x: 290, y: 372, width: 170, height: 34, collidable: true },
+      { id: "moving-balcony", type: "moving", x: 160, y: 306, width: 96, height: 14, collidable: true, motion: { axis: "x", amplitude: 44, period: 3.6, phase: 0 } },
+      { id: "tier-2", type: "stone", x: 310, y: 244, width: 170, height: 34, collidable: true },
+      { id: "tower-summit", type: "narrow", x: 505, y: 190, width: 72, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Tower Base", 340, 255, -0.82),
+      makePeriscope("east-gallery", "Tower Crest", 460, 175, -0.45),
+    ],
+    sentries: [
+      { id: "l11-s1", platformId: "tier-1", start: 0.15, end: 0.85, initial: 0.5, speed: 46 },
+      { id: "l11-s2", platformId: "tier-2", start: 0.15, end: 0.85, initial: 0.3, speed: 50 },
+    ],
+  },
+  {
+    id: 12,
+    title: "The Vanishing Sun",
+    subtitle: "RAPID TOTALITY",
+    difficulty: "Expert",
+    objective: "Survive rapid eclipse cycles while crossing consecutive collapsing bridges.",
+    hazards: "Rapid Eclipse, 3 Collapsing Bridges, 2 Sentries",
+    completionCondition: "Reach the illuminated exit before totality.",
+    eclipseSpeed: 0.09,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "vanish-exit", x: 810, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 195, height: 61, collidable: true },
+      { id: "bridge-1", type: "unstable", x: 205, y: 386, width: 88, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "bridge-2", type: "unstable", x: 325, y: 340, width: 88, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 445, y: 306, width: 180, height: 48, collidable: true },
+      { id: "bridge-3", type: "unstable", x: 655, y: 270, width: 84, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "vanish-exit", type: "narrow", x: 775, y: 238, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Solar West", 345, 242, -0.72),
+      makePeriscope("east-gallery", "Solar East", 545, 222, -0.44),
+    ],
+    sentries: [
+      { id: "l12-s1", platformId: "central-gallery", start: 0.14, end: 0.86, initial: 0.5, speed: 52 },
+    ],
+  },
+  {
+    id: 13,
+    title: "The Twin Periscopes",
+    subtitle: "DUAL OPTICS",
+    difficulty: "Expert",
+    objective: "Coordinate twin periscope assemblies across a moving central deck.",
+    hazards: "Moving Deck, 3 Sentries, Fast Eclipse",
+    completionCondition: "Align both periscopes onto the exit perch.",
+    eclipseSpeed: 0.082,
+    spawn: { x: 80, groundY: 437 },
+    exit: { platformId: "twin-exit", x: 800, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 200, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 215, y: 388, width: 200, height: 57, collidable: true },
+      { id: "moving-balcony", type: "moving", x: 445, y: 334, width: 96, height: 14, collidable: true, motion: { axis: "x", amplitude: 48, period: 3.4, phase: 0 } },
+      { id: "east-landing", type: "stone", x: 580, y: 298, width: 160, height: 52, collidable: true },
+      { id: "twin-exit", type: "narrow", x: 765, y: 244, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Twin Alpha", 325, 248, -0.75),
+      makePeriscope("east-gallery", "Twin Beta", 535, 226, -0.46),
+    ],
+    sentries: [
+      { id: "l13-s1", platformId: "lower-gallery", start: 0.14, end: 0.86, initial: 0.3, speed: 48 },
+      { id: "l13-s2", platformId: "east-landing", start: 0.15, end: 0.85, initial: 0.7, speed: 52 },
+    ],
+  },
+  {
+    id: 14,
+    title: "The Final Penumbra",
+    subtitle: "LAST SHADOW",
+    difficulty: "Expert",
+    objective: "Thread the needle through narrow perches, sentries, and rapid penumbra sweeps.",
+    hazards: "3 Sentries, Narrow Perches, Collapsing Bridge",
+    completionCondition: "Reach the illuminated final perch.",
+    eclipseSpeed: 0.092,
+    spawn: { x: 75, groundY: 437 },
+    exit: { platformId: "penumbra-exit", x: 825, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 185, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 200, y: 386, width: 180, height: 54, collidable: true },
+      { id: "perch-1", type: "narrow", x: 415, y: 334, width: 72, height: 18, collidable: true },
+      { id: "fractured-bridge", type: "unstable", x: 520, y: 292, width: 84, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 635, y: 274, width: 145, height: 42, collidable: true },
+      { id: "penumbra-exit", type: "narrow", x: 790, y: 228, width: 68, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Penumbra A", 335, 240, -0.74),
+      makePeriscope("east-gallery", "Penumbra B", 550, 214, -0.42),
+    ],
+    sentries: [
+      { id: "l14-s1", platformId: "lower-gallery", start: 0.15, end: 0.85, initial: 0.5, speed: 54 },
+      { id: "l14-s2", platformId: "central-gallery", start: 0.15, end: 0.85, initial: 0.4, speed: 56 },
+    ],
+  },
+  {
+    id: 15,
+    title: "The Eclipse Periscope",
+    subtitle: "GRAND FINALE",
+    difficulty: "Expert",
+    objective: "Master every observatory mechanic: align all three periscopes, outpace totality, and evade the sentries.",
+    hazards: "All Mechanics Combined — Fast Eclipse, Sentries, Moving & Collapsing Platforms",
+    completionCondition: "Illuminate the grand perch and claim mastery of the Eclipse.",
+    eclipseSpeed: 0.1,
+    spawn: { x: 75, groundY: 437 },
+    exit: { platformId: "finale-exit", x: 830, radius: 16 },
+    platforms: makeLevelPlatforms([
+      { id: "west-landing", type: "stone", x: -20, y: 437, width: 180, height: 61, collidable: true },
+      { id: "lower-gallery", type: "stone", x: 195, y: 386, width: 175, height: 54, collidable: true },
+      { id: "moving-balcony", type: "moving", x: 400, y: 336, width: 88, height: 14, collidable: true, motion: { axis: "x", amplitude: 42, period: 3.2, phase: 0 } },
+      { id: "fractured-bridge", type: "unstable", x: 525, y: 292, width: 84, height: 20, collidable: true, collapseDelaySeconds: 2 },
+      { id: "central-gallery", type: "stone", x: 640, y: 268, width: 140, height: 42, collidable: true },
+      { id: "finale-exit", type: "narrow", x: 795, y: 222, width: 70, height: 18, collidable: true },
+    ]),
+    periscopes: [
+      makePeriscope("west-gallery", "Apex I", 300, 248, -0.78),
+      makePeriscope("mid-gallery", "Apex II", 445, 224, -0.56),
+      makePeriscope("east-gallery", "Apex III", 585, 206, -0.38),
+    ],
+    sentries: [
+      { id: "l15-s1", platformId: "lower-gallery", start: 0.14, end: 0.86, initial: 0.3, speed: 56 },
+      { id: "l15-s2", platformId: "central-gallery", start: 0.14, end: 0.86, initial: 0.7, speed: 58 },
+    ],
+  },
 ];
 const SENTRY_ROUTES = Object.freeze({
   1: Object.freeze([
@@ -140,11 +567,11 @@ const PLAYER_ANIMATION_LABELS = Object.freeze({
 const PLAYER_HITBOX = Object.freeze({ width: 26, height: 70 });
 const SAFE_CORRIDOR_MAX_HALF_WIDTH = 52;
 const SAFE_CORRIDOR_EDGE_MARGIN = 2;
-const LEVEL_EXIT = Object.freeze({
+const LEVEL_EXIT = {
   platformId: "narrow-perch",
   x: 641,
   radius: 16,
-});
+};
 const PLAYER_TRANSITION_SECONDS = 0.12;
 const PLAYER_ANIMATION_DURATIONS = Object.freeze({
   [PLAYER_ANIMATIONS.JUMP]: 0.42,
@@ -552,6 +979,43 @@ function writeStoredJson(key, value) {
   }
 }
 
+function applyLevelConfiguration(levelId) {
+  const level = LEVELS.find((entry) => entry.id === levelId) || LEVELS[0];
+  activeLevelId = level.id;
+  platforms.splice(0, platforms.length, ...level.platforms.map(createPlatformState));
+  periscopes.splice(
+    0,
+    periscopes.length,
+    ...level.periscopes.map((definition) => new Periscope(definition)),
+  );
+  selectedPeriscope = periscopes[0] || null;
+  Object.assign(LEVEL_EXIT, level.exit);
+  playerCharacter.spawnX = level.spawn.x;
+  playerCharacter.spawnGroundY = level.spawn.groundY;
+  resetPlayerCharacter();
+}
+
+function completeActiveLevel() {
+  const completed = Array.isArray(progress?.completedLevels)
+    ? [...progress.completedLevels]
+    : [];
+  if (!completed.includes(activeLevelId)) {
+    completed.push(activeLevelId);
+  }
+  const currentUnlocked = progress ? progress.unlockedLevel : 1;
+  const nextUnlocked =
+    activeLevelId < LEVELS.length
+      ? Math.max(currentUnlocked, activeLevelId + 1)
+      : currentUnlocked;
+  progress = {
+    currentLevel: activeLevelId,
+    unlockedLevel: Math.min(LEVELS.length, nextUnlocked),
+    completedLevels: completed.sort((a, b) => a - b),
+  };
+  writeStoredJson(PROGRESS_KEY, progress);
+  updateContinueButton();
+}
+
 function isValidProgress(value) {
   return (
     value !== null &&
@@ -657,10 +1121,8 @@ const activePlayerPointers = new Map();
 const activeKeyboardControlInputs = new Map();
 
 function resetSentries(levelId) {
-  const routes = SENTRY_ROUTES[levelId];
-  if (!routes) {
-    throw new Error(`No Observatory Sentry patrol routes are defined for level ${levelId}.`);
-  }
+  const level = LEVELS.find((entry) => entry.id === levelId);
+  const routes = (level && level.sentries) || SENTRY_ROUTES[levelId] || [];
 
   sentries = routes.map((route) => {
     const platform = platforms.find((item) => item.id === route.platformId);
@@ -1587,7 +2049,27 @@ function updateSafeRouteGameplay(deltaSeconds) {
     hitbox.x + hitbox.width <= corridor.right &&
     gameEngine.transitionTo(GameState.WON)
   ) {
-    announce("Safe corridor reached. The observatory exit is open.");
+    completeActiveLevel();
+    const wonTitle = document.getElementById("won-title");
+    const wonDesc = document.querySelector("#screen-won .screen-description");
+    const nextBtn = document.querySelector('#screen-won [data-action="next-level"]');
+    if (activeLevelId === LEVELS.length) {
+      if (wonTitle) wonTitle.textContent = "THE ECLIPSE HAS BEEN MASTERED";
+      if (wonDesc) {
+        const completedCount = progress?.completedLevels?.length || LEVELS.length;
+        wonDesc.textContent = `All ${completedCount} / ${LEVELS.length} observatory levels completed. You have mastered the Eclipse Periscope!`;
+      }
+      if (nextBtn) nextBtn.hidden = true;
+    } else {
+      if (wonTitle) wonTitle.textContent = "Observatory Route Cleared";
+      if (wonDesc) wonDesc.textContent = `Level ${activeLevelId} complete. Level ${activeLevelId + 1} is now unlocked.`;
+      if (nextBtn) nextBtn.hidden = false;
+    }
+    announce(
+      activeLevelId === LEVELS.length
+        ? "THE ECLIPSE HAS BEEN MASTERED!"
+        : "Safe corridor reached. The observatory exit is open.",
+    );
   }
 }
 
@@ -4170,6 +4652,57 @@ function firstUnlockedLevel() {
   return LEVELS.find((level) => level.id <= unlocked).id;
 }
 
+function renderLevelSelect() {
+  const container = document.querySelector("#screen-level-select .level-list");
+  if (!container) {
+    return;
+  }
+  const unlocked = progress === null ? 1 : progress.unlockedLevel;
+  const completed = Array.isArray(progress?.completedLevels) ? progress.completedLevels : [];
+
+  let progressSummary = document.getElementById("level-progress-summary");
+  if (!progressSummary) {
+    progressSummary = document.createElement("div");
+    progressSummary.id = "level-progress-summary";
+    progressSummary.style.marginBottom = "12px";
+    container.parentNode.insertBefore(progressSummary, container);
+  }
+  const pct = Math.round((completed.length / LEVELS.length) * 100);
+  progressSummary.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;opacity:0.9;"><span>EXPEDITION PROGRESS</span><span>${completed.length} / ${LEVELS.length} Completed (${pct}%)</span></div><div style="height:6px;background:rgba(255,255,255,0.12);border-radius:3px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#d9a45b,#f7d996);transition:width 0.3s ease;"></div></div>`;
+
+  container.innerHTML = "";
+  for (const level of LEVELS) {
+    const isUnlocked = level.id <= unlocked;
+    const isCompleted = completed.includes(level.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `level-option ${isUnlocked ? "is-unlocked" : "is-locked"}`;
+    btn.setAttribute("role", "listitem");
+    if (isUnlocked) {
+      btn.dataset.level = String(level.id);
+      btn.addEventListener("click", () => beginLevel(level.id, false));
+    } else {
+      btn.disabled = true;
+      btn.title = `Complete Level ${level.id - 1} to unlock.`;
+      btn.setAttribute("aria-label", `Level ${level.id}, ${level.title}, locked. Complete Level ${level.id - 1} to unlock.`);
+    }
+    const statusText = isCompleted
+      ? `${level.difficulty.toUpperCase()} <span>·</span> COMPLETED ✓`
+      : isUnlocked
+        ? `${level.difficulty.toUpperCase()} <span>·</span> UNLOCKED`
+        : `${level.difficulty.toUpperCase()} <span>·</span> LOCKED (Complete Lv ${level.id - 1})`;
+    btn.innerHTML = `
+      <span class="level-option-number">${String(level.id).padStart(2, "0")}</span>
+      <span class="level-option-copy">
+        <strong>${level.title}</strong>
+        <small>${statusText}</small>
+      </span>
+      <span class="${isUnlocked ? "level-option-arrow" : "lock-mark"}" aria-hidden="true">${isCompleted ? "✓" : isUnlocked ? "↗" : "🔒"}</span>
+    `;
+    container.appendChild(btn);
+  }
+}
+
 function beginLevel(levelId, isContinue) {
   const level = LEVELS.find((entry) => entry.id === levelId);
   const unlocked = progress === null ? 1 : progress.unlockedLevel;
@@ -4180,19 +4713,23 @@ function beginLevel(levelId, isContinue) {
   }
 
   activeLevelId = level.id;
+  applyLevelConfiguration(level.id);
+  const existingCompleted = Array.isArray(progress?.completedLevels)
+    ? progress.completedLevels
+    : [];
   progress = {
     currentLevel: level.id,
     unlockedLevel: unlocked,
+    completedLevels: existingCompleted,
   };
   writeStoredJson(PROGRESS_KEY, progress);
 
   document.getElementById("level-number").innerHTML =
     `LEVEL ${String(level.id).padStart(2, "0")} <span>/</span> ${level.subtitle}`;
   document.getElementById("level-title").textContent = level.title;
-  document.getElementById("level-description").textContent =
-    isContinue
-      ? "Your saved expedition is ready to resume at the ancient observatory."
-      : "Your first route through the ancient observatory is ready.";
+  document.getElementById("level-description").innerHTML =
+    `<strong>Objective:</strong> ${level.objective}<br>` +
+    `<strong>Difficulty:</strong> ${level.difficulty} · <strong>Hazards:</strong> ${level.hazards}`;
 
   updateContinueButton();
   gameEngine.transitionTo(GameState.LEVEL_INTRO);
@@ -4262,6 +4799,7 @@ document.addEventListener("click", (event) => {
       }
       break;
     case "level-select":
+      renderLevelSelect();
       gameEngine.transitionTo(GameState.LEVEL_SELECT);
       break;
     case "how-to":

@@ -172,3 +172,11 @@ lighting toward totality, and sweeps penumbra and umbra boundaries across
 platforms. Before totality eclipses safe corridors, an amber warning pulses on
 corridors and in the sky HUD; during totality, exposed corridors become
 dangerous until the eclipse emerges.
+
+## Phases 14–20: 15-Level Campaign, Progression & UI
+
+All 15 observatory levels are configured in `LEVELS` with distinct platform
+layouts, periscopes, sentry patrol routes, collapsing bridges, and eclipse
+speeds. Progress (`currentLevel`, `unlockedLevel`, `completedLevels`) is saved
+to `localStorage` and survives browser refreshes. Completing Level 15 displays
+`THE ECLIPSE HAS BEEN MASTERED` with total completion statistics.
