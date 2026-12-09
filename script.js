@@ -54,9 +54,9 @@ const ALLOWED_TRANSITIONS = {
   [GameState.GAME_OVER]: new Set([GameState.MENU, GameState.LEVEL_SELECT, GameState.LEVEL_INTRO, GameState.PLAYING]),
 };
 const LEVELS = [
-  { id: 1, title: "The First Watch", subtitle: "FIRST LIGHT" },
-  { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE" },
-  { id: 3, title: "The Meridian Gate", subtitle: "THE MERIDIAN" },
+  { id: 1, title: "The First Watch", subtitle: "FIRST LIGHT", eclipseSpeed: 0.035 },
+  { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE", eclipseSpeed: 0.055 },
+  { id: 3, title: "The Meridian Gate", subtitle: "THE MERIDIAN", eclipseSpeed: 0.075 },
 ];
 const SENTRY_ROUTES = Object.freeze({
   1: Object.freeze([
@@ -213,6 +213,51 @@ let activeLevelId = 1;
 let sentries = [];
 const SENTRY_SIZE = Object.freeze({ width: 24, height: 42 });
 const SENTRY_DETECTION_RANGE = 142;
+const ECLIPSE_WARNING_THRESHOLD = 0.68;
+const ECLIPSE_TOTALITY_THRESHOLD = 0.85;
+const eclipseState = {
+  phase: 0,
+  totality: 0,
+  speed: LEVELS[0].eclipseSpeed,
+  phaseName: "Partial",
+  warningActive: false,
+  isTotality: false,
+};
+
+function getEclipsePhaseName(phase, totality) {
+  if (totality >= ECLIPSE_TOTALITY_THRESHOLD) {
+    return "Totality";
+  }
+  if (totality >= ECLIPSE_WARNING_THRESHOLD) {
+    return Math.sin(phase * Math.PI * 2) >= 0 ? "Approaching Totality" : "Emerging";
+  }
+  return "Partial";
+}
+
+function resetEclipseState(levelId) {
+  const level = LEVELS.find((entry) => entry.id === levelId) || LEVELS[0];
+  eclipseState.phase = 0;
+  eclipseState.totality = 0;
+  eclipseState.speed = level.eclipseSpeed;
+  eclipseState.phaseName = "Partial";
+  eclipseState.warningActive = false;
+  eclipseState.isTotality = false;
+}
+
+function updateEclipseCycle(deltaSeconds) {
+  if (prefersReducedMotion()) {
+    return;
+  }
+  eclipseState.phase = (eclipseState.phase + deltaSeconds * eclipseState.speed) % 1;
+  const angle = eclipseState.phase * Math.PI * 2;
+  eclipseState.totality = 0.5 - 0.5 * Math.cos(angle);
+  eclipseState.isTotality = eclipseState.totality >= ECLIPSE_TOTALITY_THRESHOLD;
+  eclipseState.warningActive =
+    !eclipseState.isTotality &&
+    eclipseState.totality >= ECLIPSE_WARNING_THRESHOLD &&
+    Math.sin(angle) > 0;
+  eclipseState.phaseName = getEclipsePhaseName(eclipseState.phase, eclipseState.totality);
+}
 const PERISCOPE_ROTATION_SPEED = 0.9;
 const PERISCOPE_MIRROR_HALF_LENGTH = 12;
 const LIGHT_RAY_EPSILON = 0.02;
@@ -1041,6 +1086,7 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawPlayerCharacter();
   drawPlayerDangerFeedback(time);
   drawDustAndLight(time, parallaxPosition);
+  drawEclipseAtmosphere(time);
   drawEnvironmentVignette();
 }
 
@@ -1171,11 +1217,16 @@ function traceLightSimulation(time, parallaxOffset) {
   }
 
   const corona = LIGHT_SOURCES.find((source) => source.id === "eclipse-corona");
-  const sourceDrift = prefersReducedMotion() ? 0 : Math.sin(time * 0.24) * 2.5;
+  const eclipseSweep = prefersReducedMotion()
+    ? 0
+    : Math.sin(eclipseState.phase * Math.PI * 2) * 95;
   const shadowSource = {
-    x: corona.x + sourceDrift,
+    x: corona.x + eclipseSweep,
     y: corona.y + (prefersReducedMotion() ? 0 : Math.cos(time * 0.31) * 0.8),
-    radius: corona.radius + (prefersReducedMotion() ? 0 : Math.sin(time * 0.72) * 1.5),
+    radius:
+      corona.radius +
+      eclipseState.totality * 22 +
+      (prefersReducedMotion() ? 0 : Math.sin(time * 0.72) * 1.5),
   };
   const shadowColumn = STONE_COLUMN_DEFINITIONS.find(
     (column) => column.id === "east-shadow-pillar",
@@ -1368,6 +1419,8 @@ function findSafeCorridors(segments) {
       right: centerX + halfWidth,
       y: bounds.top,
       impact: { x: segment.to.x, y: segment.to.y },
+      warning: eclipseState.warningActive,
+      eclipsed: eclipseState.isTotality,
     });
   }
   return corridors;
@@ -1459,6 +1512,7 @@ function findPlayerDangerZone() {
   const hitboxRight = hitbox.x + hitbox.width;
   const isInsideSafeCorridor = lightSimulation.corridors.some(
     (corridor) =>
+      !corridor.eclipsed &&
       corridor.platformId === playerCharacter.supportPlatformId &&
       hitbox.x >= corridor.left &&
       hitboxRight <= corridor.right,
@@ -1478,6 +1532,15 @@ function findPlayerDangerZone() {
     if (zone) {
       return zone;
     }
+  }
+  if (eclipseState.isTotality) {
+    return {
+      platformId: playerCharacter.supportPlatformId,
+      type: "umbra",
+      left: hitbox.x,
+      right: hitboxRight,
+      y: playerCharacter.groundY,
+    };
   }
   return null;
 }
@@ -1740,12 +1803,24 @@ function drawSafeCorridors(corridors, time) {
     const width = corridor.right - corridor.left;
     context.save();
     context.globalCompositeOperation = "screen";
-    context.fillStyle = `rgba(119, 234, 205, ${0.24 + pulse * 0.12})`;
+    if (corridor.eclipsed) {
+      context.fillStyle = `rgba(255, 110, 110, ${0.22 + pulse * 0.14})`;
+      context.strokeStyle = "rgba(255, 138, 138, 0.9)";
+    } else if (corridor.warning) {
+      context.fillStyle = `rgba(255, 193, 94, ${0.26 + pulse * 0.22})`;
+      context.strokeStyle = "rgba(255, 214, 128, 0.96)";
+    } else {
+      context.fillStyle = `rgba(119, 234, 205, ${0.24 + pulse * 0.12})`;
+      context.strokeStyle = "rgba(169, 255, 222, 0.92)";
+    }
     context.fillRect(corridor.left, corridor.y - 5, width, 8);
-    context.strokeStyle = "rgba(169, 255, 222, 0.92)";
     context.lineWidth = 1.5;
     context.strokeRect(corridor.left, corridor.y - 5, width, 8);
-    context.fillStyle = "rgba(219, 255, 235, 0.9)";
+    context.fillStyle = corridor.eclipsed
+      ? "rgba(255, 180, 180, 0.9)"
+      : corridor.warning
+        ? "rgba(255, 232, 175, 0.95)"
+        : "rgba(219, 255, 235, 0.9)";
     for (let x = corridor.left + 7; x < corridor.right - 4; x += 14) {
       context.beginPath();
       context.moveTo(x, corridor.y - 3);
@@ -2555,6 +2630,7 @@ function resetPlayerCharacter() {
   clearPlayerInputs();
   resetPlatforms();
   resetSentries(activeLevelId);
+  resetEclipseState(activeLevelId);
   playerCharacter.x = playerCharacter.spawnX;
   playerCharacter.groundY = playerCharacter.spawnGroundY;
   playerCharacter.velocityX = 0;
@@ -2766,40 +2842,73 @@ function drawEnvironmentStars(time) {
 }
 
 function drawEnvironmentEclipse(time) {
-  const glow = context.createRadialGradient(738, 147, 52, 738, 147, 196);
-  glow.addColorStop(0, "rgba(244, 191, 142, 0.3)");
-  glow.addColorStop(0.44, "rgba(215, 164, 145, 0.13)");
+  const totality = eclipseState.totality;
+  const lunarOffsetX = prefersReducedMotion()
+    ? 0
+    : Math.cos(eclipseState.phase * Math.PI * 2) * 34;
+  const glow = context.createRadialGradient(738, 147, 52, 738, 147, 196 + totality * 36);
+  glow.addColorStop(0, `rgba(244, 191, 142, ${0.28 + totality * 0.26})`);
+  glow.addColorStop(0.44, `rgba(215, 164, 145, ${0.12 + totality * 0.14})`);
   glow.addColorStop(1, "rgba(120, 157, 198, 0)");
   context.fillStyle = glow;
   context.fillRect(534, 0, 408, 352);
 
   const coronaPulse = prefersReducedMotion() ? 0 : Math.sin(time * 0.55) * 1.4;
   context.save();
-  context.shadowColor = "rgba(255, 202, 152, 0.88)";
-  context.shadowBlur = 30 + coronaPulse;
+  context.shadowColor = `rgba(255, 202, 152, ${0.72 + totality * 0.28})`;
+  context.shadowBlur = 24 + totality * 24 + coronaPulse;
   context.strokeStyle = "#efc69f";
-  context.lineWidth = 3;
+  context.lineWidth = 2.5 + totality * 1.5;
   context.beginPath();
   context.arc(738, 147, 77, 0, Math.PI * 2);
   context.stroke();
   context.restore();
 
-  const lunarDisk = context.createRadialGradient(715, 126, 4, 740, 151, 81);
+  const lunarX = 738 + lunarOffsetX;
+  const lunarDisk = context.createRadialGradient(lunarX - 23, 126, 4, lunarX + 2, 151, 81);
   lunarDisk.addColorStop(0, "#060b15");
   lunarDisk.addColorStop(0.78, "#101727");
   lunarDisk.addColorStop(1, "#24273a");
   context.fillStyle = lunarDisk;
   context.beginPath();
-  context.arc(738, 147, 73, 0, Math.PI * 2);
+  context.arc(lunarX, 147, 73, 0, Math.PI * 2);
   context.fill();
 
   context.save();
-  context.strokeStyle = "rgba(248, 219, 180, 0.58)";
-  context.lineWidth = 1;
+  context.strokeStyle = `rgba(248, 219, 180, ${0.42 + totality * 0.45})`;
+  context.lineWidth = 1 + totality * 0.8;
   context.beginPath();
   context.arc(738, 147, 83, -0.75, 0.26);
   context.stroke();
   context.restore();
+}
+
+function drawEclipseAtmosphere(time) {
+  const totality = eclipseState.totality;
+  if (totality > 0.05) {
+    context.save();
+    context.fillStyle = `rgba(5, 8, 18, ${totality * 0.34})`;
+    context.fillRect(0, 0, WIDTH, HEIGHT);
+    context.restore();
+  }
+
+  if (eclipseState.warningActive || eclipseState.isTotality) {
+    const pulse = prefersReducedMotion() ? 1 : 0.65 + 0.35 * Math.sin(time * 6);
+    context.save();
+    context.font = "bold 12px sans-serif";
+    context.textAlign = "center";
+    context.fillStyle = eclipseState.isTotality
+      ? `rgba(255, 128, 128, ${0.85 * pulse})`
+      : `rgba(255, 208, 122, ${0.9 * pulse})`;
+    context.fillText(
+      eclipseState.isTotality
+        ? "TOTALITY — CORRIDORS ECLIPSED"
+        : "ECLIPSE APPROACHING — CORRIDORS AT RISK",
+      WIDTH / 2,
+      28,
+    );
+    context.restore();
+  }
 }
 
 function drawMoonlight(time) {
@@ -3667,6 +3776,7 @@ function update(deltaSeconds) {
   }
 
   if (gameEngine.state === GameState.PLAYING) {
+    updateEclipseCycle(deltaSeconds);
     updateSentries(deltaSeconds);
     updatePlayerMovement(deltaSeconds);
     if (gameEngine.state === GameState.PLAYING) {
@@ -3977,6 +4087,8 @@ window.eclipseGame = Object.freeze({
             right: corridor.right,
             y: corridor.y,
             impact: snapshotPoint(corridor.impact),
+            warning: Boolean(corridor.warning),
+            eclipsed: Boolean(corridor.eclipsed),
           }),
         ),
       ),

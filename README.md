@@ -163,3 +163,12 @@ show a detection indicator when the player is nearby. Touching a sentry ends
 the current attempt with a retry option. Sentry positions and patrol bounds
 are available in the read-only `window.eclipseGame.sentries` snapshots;
 `window.eclipseGame.levelId` identifies the active route set.
+
+## Phase 13 Solar Eclipse and Shadow Cycle
+
+Each level runs a configurable solar eclipse cycle (`eclipseSpeed` per level)
+that animates the lunar disk and corona in the sky, deepens atmospheric
+lighting toward totality, and sweeps penumbra and umbra boundaries across
+platforms. Before totality eclipses safe corridors, an amber warning pulses on
+corridors and in the sky HUD; during totality, exposed corridors become
+dangerous until the eclipse emerges.
