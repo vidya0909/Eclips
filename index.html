@@ -81,7 +81,7 @@
                 Your first route through the ancient observatory is ready.
               </p>
               <p class="phase-note">
-                Environment preview only. Platforming will be added in a later phase.
+                Use A/D or the arrow keys to move; press W, Up, or Space to jump.
               </p>
               <div class="screen-actions">
                 <button class="action-button" type="button" data-action="enter-level">Enter Observatory <span aria-hidden="true">→</span></button>
@@ -99,6 +99,19 @@
               </div>
               <button class="action-button" type="button" data-action="pause">Pause</button>
             </div>
+            <section class="gameplay-controls" aria-label="Mouse gameplay controls">
+              <p class="eyebrow"><span class="eyebrow-line"></span> FIELD CONTROLS</p>
+              <div class="gameplay-control-buttons" role="group" aria-label="Hold to move and jump">
+                <button class="preview-button" type="button" data-player-input="left" aria-label="Hold to move left">←</button>
+                <button class="preview-button" type="button" data-player-input="right" aria-label="Hold to move right">→</button>
+                <button class="preview-button jump-control" type="button" data-player-input="jump">Jump</button>
+              </div>
+              <div class="periscope-controls">
+                <button class="preview-button" type="button" data-action="toggle-periscope" aria-pressed="false">Select periscope</button>
+                <output id="periscope-status" aria-live="polite">Click the telescope or select it here</output>
+              </div>
+              <p class="gameplay-control-note">Keys: A/D or arrows; W/Up/Space to jump. Hold buttons or drag the telescope.</p>
+            </section>
             <section class="animation-preview" aria-label="Player character animation preview">
               <div class="animation-preview-heading">
                 <p class="eyebrow"><span class="eyebrow-line"></span> CHARACTER ANIMATION PREVIEW</p>
@@ -203,13 +216,15 @@
             <div class="screen-card wide-card">
               <p class="eyebrow"><span class="eyebrow-line"></span> FIELD GUIDE</p>
               <h2 id="how-to-title">How to Play</h2>
-              <p class="screen-description">The controls planned for your expedition.</p>
+              <p class="screen-description">Controls for your observatory expedition.</p>
               <div class="control-list">
                 <div class="control-row"><span class="key-group"><kbd>A</kbd><kbd>D</kbd><span>or</span><kbd>←</kbd><kbd>→</kbd></span><span>Move</span></div>
-                <div class="control-row"><span class="key-group"><kbd>SPACE</kbd></span><span>Jump</span></div>
-                <div class="control-row"><span class="key-group"><kbd>ESC</kbd></span><span>Pause / resume the expedition</span></div>
+                <div class="control-row"><span class="key-group"><kbd>W</kbd><kbd>↑</kbd><kbd>SPACE</kbd></span><span>Jump (once per landing)</span></div>
+                <div class="control-row"><span class="key-group"><kbd>R</kbd></span><span>Restart level</span></div>
+                <div class="control-row"><span class="key-group"><kbd>P</kbd><kbd>ESC</kbd></span><span>Pause / resume</span></div>
+                <div class="control-row"><span class="key-group"><kbd>Q</kbd><kbd>E</kbd></span><span>Rotate selected periscope</span></div>
               </div>
-              <p class="phase-note">Escape works with the game-state engine. Movement and jumping will become active when gameplay is implemented.</p>
+              <p class="phase-note">Mouse: hold the on-screen movement buttons, select the telescope, then drag to rotate it.</p>
               <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
             </div>
           </section>

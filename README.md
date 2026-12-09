@@ -2,8 +2,7 @@
 
 A responsive HTML5 Canvas project for a 2D platformer. The project currently
 includes a cinematic main menu, navigation screens, an original observatory
-environment, and a procedural player character animation preview. Platforming
-gameplay has not been implemented.
+environment, a procedural player character, and platform movement physics.
 
 ## Run with VS Code Live Server
 
@@ -40,8 +39,8 @@ no third-party art.
 - **Continue Game** resumes the last level opened in this browser. It is
   unavailable until progress has been saved.
 - **Level Selection** opens the route list. Locked levels cannot be selected.
-- **How to Play** shows the planned platformer controls. Movement and jumping
-  are not active until gameplay is implemented.
+- **How to Play** lists the keyboard controls and mouse interactions for
+  movement, jumping, pausing, restarting, and periscope rotation.
 - **Settings** saves volume preferences, hint preference, and reduced-motion
   preference in browser storage. Audio playback is not part of this phase.
 - Use **Return to Main Menu** or the Escape key from a submenu to go back.
@@ -55,8 +54,8 @@ Opening a level displays a side-scrolling observatory scene with a domed stone
 structure, balconies, astronomical instruments, layered night sky, solar
 eclipse, moonlight, atmospheric fog, dust, and stone platforms. Background
 layers shift subtly with pointer movement to provide parallax; ambient motion
-respects the reduced-motion preference. The environment has no player movement
-or platforming mechanics.
+respects the reduced-motion preference. This phase provides scenery and
+platforms; movement and collision behavior are described in Phase 6.
 
 ## Phase 4 Canvas engine
 
@@ -84,5 +83,16 @@ the animation pose.
 `window.eclipseGame.player` exposes the available animation names, current
 animation and facing direction, the current hitbox bounds, and methods to
 select an animation or facing direction. Jump, fall, and landing previews
-sequence back to idle. The controls are animation previews only: they do not
-move the character or add movement, collision, or physics systems.
+sequence back to idle. The animation preview buttons do not move the character.
+
+## Phase 6 movement and physics
+
+Use **A/D** or the arrow keys to accelerate and move, and **W**, **Up**, or
+**Space** to jump. Jumping is edge-triggered and only works while grounded.
+Gravity, horizontal acceleration, speed limits, platform support, falling, and
+landing use the same fixed-size player hitbox. **R** restarts the level and
+**P** or **Escape** pauses and resumes.
+
+Select the periscope by clicking it in the scene or using the on-screen
+selection button. Hold **Q/E** to rotate it, or drag it with the mouse. On-screen
+hold buttons also provide pointer/touch movement and jumping controls.

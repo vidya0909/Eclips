@@ -88,6 +88,24 @@ const PLAYER_ANIMATION_DURATIONS = Object.freeze({
   [PLAYER_ANIMATIONS.FALL]: 0.58,
   [PLAYER_ANIMATIONS.LAND]: 0.34,
 });
+const PLAYER_PHYSICS = Object.freeze({
+  acceleration: 1450,
+  friction: 1900,
+  maxSpeed: 190,
+  gravity: 1500,
+  jumpVelocity: -540,
+  maxFallSpeed: 760,
+});
+const PLAYER_PLATFORMS = Object.freeze([
+  Object.freeze({ left: -35, right: 229, top: 437 }),
+  Object.freeze({ left: 263, right: 484, top: 395 }),
+  Object.freeze({ left: 521, right: 745, top: 356 }),
+  Object.freeze({ left: 779, right: 1001, top: 420 }),
+  Object.freeze({ left: 0, right: WIDTH, top: 442 }),
+]);
+const PERISCOPE_DEFAULT_ANGLE = -0.72;
+const PERISCOPE_ROTATION_SPEED = 0.9;
+const PERISCOPE_ANGLE_LIMITS = Object.freeze({ min: -1.35, max: 0.35 });
 
 function announce(message) {
   announcement.textContent = message;
@@ -190,14 +208,39 @@ const dustMotes = Array.from({ length: 58 }, (_, index) => ({
 }));
 const playerCharacter = {
   x: 700,
+  spawnX: 700,
   groundY: 356,
+  spawnGroundY: 356,
+  velocityX: 0,
+  velocityY: 0,
+  grounded: true,
   facing: 1,
   animation: PLAYER_ANIMATIONS.IDLE,
   animationTime: 0,
+  animationIsPreview: false,
   transitionTime: PLAYER_TRANSITION_SECONDS,
   transitionFromPose: null,
   showHitbox: false,
+  input: {
+    left: new Set(),
+    right: new Set(),
+    jump: new Set(),
+  },
 };
+const periscope = {
+  x: 615,
+  y: 345,
+  scale: 0.92,
+  angle: PERISCOPE_DEFAULT_ANGLE,
+  selected: false,
+  rotateLeft: false,
+  rotateRight: false,
+  draggingPointerId: null,
+  dragStartPointerAngle: 0,
+  dragStartPeriscopeAngle: PERISCOPE_DEFAULT_ANGLE,
+};
+const activePlayerPointers = new Map();
+const activeKeyboardControlInputs = new Map();
 
 function prepareCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -225,6 +268,54 @@ function prepareCanvas() {
     pixelRatio * offsetY,
   );
   context.imageSmoothingEnabled = true;
+}
+
+function scenePointFromPointer(clientX, clientY) {
+  const bounds = canvas.getBoundingClientRect();
+  const viewportWidth = Math.max(1, bounds.width);
+  const viewportHeight = Math.max(1, bounds.height);
+  const scale = Math.max(viewportWidth / WIDTH, viewportHeight / HEIGHT);
+  const focusX = window.innerWidth <= 760 ? 650 : WIDTH / 2;
+  const offsetX = viewportWidth / 2 - focusX * scale;
+  const offsetY = viewportHeight / 2 - (HEIGHT / 2) * scale;
+  return {
+    x: (clientX - bounds.left - offsetX) / scale,
+    y: (clientY - bounds.top - offsetY) / scale,
+  };
+}
+
+function isPointerOnPeriscope(point) {
+  const pivot = getPeriscopePivot();
+  const cos = Math.cos(periscope.angle);
+  const sin = Math.sin(periscope.angle);
+  const start = {
+    x: pivot.x - 66 * periscope.scale * cos,
+    y: pivot.y - 66 * periscope.scale * sin,
+  };
+  const end = {
+    x: pivot.x + 57 * periscope.scale * cos,
+    y: pivot.y + 57 * periscope.scale * sin,
+  };
+  const segmentX = end.x - start.x;
+  const segmentY = end.y - start.y;
+  const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+  const progress = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) / lengthSquared,
+    ),
+  );
+  const closestX = start.x + segmentX * progress;
+  const closestY = start.y + segmentY * progress;
+  return Math.hypot(point.x - closestX, point.y - closestY) <= 18 * periscope.scale;
+}
+
+function getPeriscopePivot() {
+  return {
+    x: periscope.x + parallaxPosition.x * 0.76,
+    y: periscope.y - 21 * periscope.scale,
+  };
 }
 
 function drawMenuScene() {
@@ -497,7 +588,7 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawEnvironmentVignette();
 }
 
-function getPlayerPose(animation, animationTime) {
+function getPlayerPose(animation, animationTime, previewLift) {
   const idleCycle = animationTime * 2.4;
   const walkCycle = animationTime * Math.PI * 2 * 1.25;
   const runCycle = animationTime * Math.PI * 2 * 2;
@@ -533,7 +624,7 @@ function getPlayerPose(animation, animationTime) {
     pose.legRight = Math.sin(runCycle) * 0.62;
   } else if (animation === PLAYER_ANIMATIONS.JUMP) {
     const progress = Math.min(animationTime / PLAYER_ANIMATION_DURATIONS[animation], 1);
-    pose.lift = 3 + Math.sin(progress * Math.PI * 0.5) * 20;
+    pose.lift = previewLift ? 3 + Math.sin(progress * Math.PI * 0.5) * 20 : 0;
     pose.lean = -0.08;
     pose.armLeft = -0.66;
     pose.armRight = 0.68;
@@ -541,7 +632,7 @@ function getPlayerPose(animation, animationTime) {
     pose.legRight = 0.3;
   } else if (animation === PLAYER_ANIMATIONS.FALL) {
     const progress = Math.min(animationTime / PLAYER_ANIMATION_DURATIONS[animation], 1);
-    pose.lift = 22 * (1 - progress);
+    pose.lift = previewLift ? 22 * (1 - progress) : 0;
     pose.lean = 0.035;
     pose.armLeft = -0.9;
     pose.armRight = 0.9;
@@ -559,7 +650,11 @@ function getPlayerPose(animation, animationTime) {
 }
 
 function getDisplayedPlayerPose() {
-  const currentPose = getPlayerPose(playerCharacter.animation, playerCharacter.animationTime);
+  const currentPose = getPlayerPose(
+    playerCharacter.animation,
+    playerCharacter.animationTime,
+    playerCharacter.animationIsPreview,
+  );
   if (!playerCharacter.transitionFromPose) {
     return currentPose;
   }
@@ -766,12 +861,259 @@ function drawPlayerCharacter() {
 }
 
 function getPlayerHitbox(pose = getDisplayedPlayerPose()) {
+  const bottom = playerCharacter.animationIsPreview
+    ? playerCharacter.groundY - pose.lift + pose.bob
+    : playerCharacter.groundY;
   return {
     x: playerCharacter.x - PLAYER_HITBOX.width / 2,
-    y: playerCharacter.groundY - pose.lift + pose.bob - PLAYER_HITBOX.height,
+    y: bottom - PLAYER_HITBOX.height,
     width: PLAYER_HITBOX.width,
     height: PLAYER_HITBOX.height,
   };
+}
+
+function getPlatformOffset() {
+  return parallaxPosition.x * 0.82;
+}
+
+function playerOverlapsPlatform(playerX, platform, offset) {
+  const left = platform.left + offset;
+  const right = platform.right + offset;
+  const halfWidth = PLAYER_HITBOX.width / 2;
+  return playerX + halfWidth > left && playerX - halfWidth < right;
+}
+
+function findPlayerSupport() {
+  const offset = getPlatformOffset();
+  return PLAYER_PLATFORMS.find(
+    (platform) =>
+      Math.abs(platform.top - playerCharacter.groundY) < 1 &&
+      playerOverlapsPlatform(playerCharacter.x, platform, offset),
+  );
+}
+
+function findPlayerLanding(previousFootY, nextFootY) {
+  const offset = getPlatformOffset();
+  let landing = null;
+  for (const platform of PLAYER_PLATFORMS) {
+    if (
+      previousFootY <= platform.top &&
+      nextFootY >= platform.top &&
+      playerOverlapsPlatform(playerCharacter.x, platform, offset) &&
+      (landing === null || platform.top < landing.top)
+    ) {
+      landing = platform;
+    }
+  }
+  return landing;
+}
+
+function updatePlayerMovement(deltaSeconds) {
+  const input = playerCharacter.input;
+  const direction = Number(input.right.size > 0) - Number(input.left.size > 0);
+
+  if (direction === 0) {
+    const friction = PLAYER_PHYSICS.friction * deltaSeconds;
+    if (Math.abs(playerCharacter.velocityX) <= friction) {
+      playerCharacter.velocityX = 0;
+    } else {
+      playerCharacter.velocityX -= Math.sign(playerCharacter.velocityX) * friction;
+    }
+  } else {
+    playerCharacter.velocityX = Math.max(
+      -PLAYER_PHYSICS.maxSpeed,
+      Math.min(
+        PLAYER_PHYSICS.maxSpeed,
+        playerCharacter.velocityX + direction * PLAYER_PHYSICS.acceleration * deltaSeconds,
+      ),
+    );
+    const facing = direction < 0 ? "left" : "right";
+    if (playerCharacter.facing !== (direction < 0 ? -1 : 1)) {
+      setPlayerFacing(facing);
+    }
+  }
+
+  playerCharacter.x = Math.max(
+    PLAYER_HITBOX.width / 2,
+    Math.min(
+      WIDTH - PLAYER_HITBOX.width / 2,
+      playerCharacter.x + playerCharacter.velocityX * deltaSeconds,
+    ),
+  );
+
+  if (playerCharacter.grounded && !findPlayerSupport()) {
+    playerCharacter.grounded = false;
+    playerCharacter.velocityY = 0;
+    setPlayerAnimation(PLAYER_ANIMATIONS.FALL, false);
+  }
+
+  if (playerCharacter.grounded) {
+    if (playerCharacter.animation !== PLAYER_ANIMATIONS.LAND) {
+      if (Math.abs(playerCharacter.velocityX) < 3) {
+        if (!playerCharacter.animationIsPreview && playerCharacter.animation !== PLAYER_ANIMATIONS.IDLE) {
+          setPlayerAnimation(PLAYER_ANIMATIONS.IDLE, false);
+        }
+      } else {
+        const animation =
+          Math.abs(playerCharacter.velocityX) > PLAYER_PHYSICS.maxSpeed * 0.72
+            ? PLAYER_ANIMATIONS.RUN
+            : PLAYER_ANIMATIONS.WALK;
+        if (playerCharacter.animationIsPreview || playerCharacter.animation !== animation) {
+          setPlayerAnimation(animation, false);
+        }
+      }
+    } else if (direction !== 0 && playerCharacter.animationIsPreview) {
+      setPlayerAnimation(PLAYER_ANIMATIONS.WALK, false);
+    }
+  } else {
+    if (
+      playerCharacter.velocityY >= 0 &&
+      playerCharacter.animation !== PLAYER_ANIMATIONS.FALL
+    ) {
+      setPlayerAnimation(PLAYER_ANIMATIONS.FALL, false);
+    }
+
+    const previousFootY = playerCharacter.groundY;
+    playerCharacter.velocityY = Math.min(
+      PLAYER_PHYSICS.maxFallSpeed,
+      playerCharacter.velocityY + PLAYER_PHYSICS.gravity * deltaSeconds,
+    );
+    const nextFootY = previousFootY + playerCharacter.velocityY * deltaSeconds;
+    const landing = findPlayerLanding(previousFootY, nextFootY);
+    if (landing) {
+      playerCharacter.groundY = landing.top;
+      playerCharacter.velocityY = 0;
+      playerCharacter.grounded = true;
+      setPlayerAnimation(PLAYER_ANIMATIONS.LAND, false);
+    } else {
+      playerCharacter.groundY = nextFootY;
+    }
+  }
+
+  if (periscope.selected) {
+    const rotationDirection = Number(periscope.rotateRight) - Number(periscope.rotateLeft);
+    periscope.angle = Math.max(
+      PERISCOPE_ANGLE_LIMITS.min,
+      Math.min(
+        PERISCOPE_ANGLE_LIMITS.max,
+        periscope.angle + rotationDirection * PERISCOPE_ROTATION_SPEED * deltaSeconds,
+      ),
+    );
+  }
+}
+
+function setPlayerInput(inputName, source, pressed) {
+  const sources = playerCharacter.input[inputName];
+  if (!(sources instanceof Set)) {
+    throw new Error(`Unknown player input: ${inputName}`);
+  }
+
+  if (pressed) {
+    if (gameEngine.state !== GameState.PLAYING || sources.has(source)) {
+      return false;
+    }
+    sources.add(source);
+    if (inputName === "jump") {
+      tryJump();
+    }
+  } else {
+    sources.delete(source);
+  }
+
+  return true;
+}
+
+function tryJump() {
+  if (gameEngine.state !== GameState.PLAYING || !playerCharacter.grounded) {
+    return false;
+  }
+
+  playerCharacter.grounded = false;
+  playerCharacter.velocityY = PLAYER_PHYSICS.jumpVelocity;
+  setPlayerAnimation(PLAYER_ANIMATIONS.JUMP, false);
+  return true;
+}
+
+function stopPeriscopeDrag() {
+  const pointerId = periscope.draggingPointerId;
+  periscope.draggingPointerId = null;
+  if (pointerId !== null && gameShell.hasPointerCapture(pointerId)) {
+    gameShell.releasePointerCapture(pointerId);
+  }
+}
+
+function clearPlayerInputs() {
+  for (const sources of Object.values(playerCharacter.input)) {
+    sources.clear();
+  }
+  activePlayerPointers.clear();
+  activeKeyboardControlInputs.clear();
+  periscope.rotateLeft = false;
+  periscope.rotateRight = false;
+  stopPeriscopeDrag();
+}
+
+function resetPlayerCharacter() {
+  clearPlayerInputs();
+  playerCharacter.x = playerCharacter.spawnX;
+  playerCharacter.groundY = playerCharacter.spawnGroundY;
+  playerCharacter.velocityX = 0;
+  playerCharacter.velocityY = 0;
+  playerCharacter.grounded = true;
+  playerCharacter.facing = 1;
+  playerCharacter.animation = PLAYER_ANIMATIONS.IDLE;
+  playerCharacter.animationTime = 0;
+  playerCharacter.animationIsPreview = false;
+  playerCharacter.transitionTime = PLAYER_TRANSITION_SECONDS;
+  playerCharacter.transitionFromPose = null;
+  playerCharacter.showHitbox = false;
+  periscope.angle = PERISCOPE_DEFAULT_ANGLE;
+  periscope.selected = false;
+  updateAnimationPreviewControls();
+  updatePeriscopeControls();
+}
+
+function restartLevel() {
+  if (gameEngine.state !== GameState.PLAYING && gameEngine.state !== GameState.PAUSED) {
+    return false;
+  }
+
+  resetPlayerCharacter();
+  parallaxTarget = { x: 0, y: 0 };
+  parallaxPosition = { x: 0, y: 0 };
+  if (gameEngine.state === GameState.PAUSED) {
+    gameEngine.transitionTo(GameState.PLAYING);
+  } else {
+    gameEngine.requestRender();
+  }
+  announce("Level restarted.");
+  return true;
+}
+
+function setPeriscopeSelected(selected) {
+  periscope.selected = Boolean(selected);
+  if (!periscope.selected) {
+    periscope.rotateLeft = false;
+    periscope.rotateRight = false;
+    stopPeriscopeDrag();
+  }
+  updatePeriscopeControls();
+  gameEngine.requestRender();
+}
+
+function updatePeriscopeControls() {
+  const button = document.querySelector('[data-action="toggle-periscope"]');
+  if (button instanceof HTMLButtonElement) {
+    button.setAttribute("aria-pressed", String(periscope.selected));
+    button.textContent = periscope.selected ? "Periscope selected" : "Select periscope";
+  }
+
+  const status = document.getElementById("periscope-status");
+  if (status) {
+    status.textContent = periscope.selected
+      ? "Selected — hold Q/E or drag to rotate"
+      : "Click the telescope or select it here";
+  }
 }
 
 function updatePlayerAnimation(deltaSeconds) {
@@ -783,17 +1125,24 @@ function updatePlayerAnimation(deltaSeconds) {
     return;
   }
 
+  if (!playerCharacter.animationIsPreview) {
+    if (playerCharacter.animation === PLAYER_ANIMATIONS.LAND) {
+      setPlayerAnimation(PLAYER_ANIMATIONS.IDLE, false);
+    }
+    return;
+  }
+
   const nextAnimation = {
     [PLAYER_ANIMATIONS.JUMP]: PLAYER_ANIMATIONS.FALL,
     [PLAYER_ANIMATIONS.FALL]: PLAYER_ANIMATIONS.LAND,
     [PLAYER_ANIMATIONS.LAND]: PLAYER_ANIMATIONS.IDLE,
   }[playerCharacter.animation];
   if (nextAnimation) {
-    setPlayerAnimation(nextAnimation);
+    setPlayerAnimation(nextAnimation, true);
   }
 }
 
-function setPlayerAnimation(animation) {
+function setPlayerAnimation(animation, isPreview = true) {
   if (!Object.values(PLAYER_ANIMATIONS).includes(animation)) {
     announce(`Unknown player animation: ${String(animation)}.`);
     return false;
@@ -802,6 +1151,7 @@ function setPlayerAnimation(animation) {
   playerCharacter.transitionFromPose = getDisplayedPlayerPose();
   playerCharacter.animation = animation;
   playerCharacter.animationTime = 0;
+  playerCharacter.animationIsPreview = isPreview;
   playerCharacter.transitionTime = 0;
   updateAnimationPreviewControls();
   gameEngine.requestRender();
@@ -1179,7 +1529,13 @@ function drawAstronomicalInstruments(offset) {
   context.save();
   context.translate(offset, 0);
   drawArmillarySphere(220, 351, 27);
-  drawEnvironmentTelescope(615, 345, 0.92, -0.72);
+  drawEnvironmentTelescope(
+    periscope.x,
+    periscope.y,
+    periscope.scale,
+    periscope.angle,
+    periscope.selected,
+  );
   drawEnvironmentTelescope(871, 356, 0.72, -0.52);
   context.restore();
 }
@@ -1215,7 +1571,7 @@ function drawArmillarySphere(x, y, radius) {
   context.restore();
 }
 
-function drawEnvironmentTelescope(x, y, scale, angle) {
+function drawEnvironmentTelescope(x, y, scale, angle, selected = false) {
   context.save();
   context.translate(x, y);
   context.scale(scale, scale);
@@ -1265,6 +1621,17 @@ function drawEnvironmentTelescope(x, y, scale, angle) {
   context.strokeStyle = "#d8b48c";
   context.lineWidth = 2;
   context.stroke();
+
+  if (selected) {
+    context.save();
+    context.strokeStyle = "rgba(244, 201, 145, 0.9)";
+    context.shadowColor = "rgba(244, 201, 145, 0.8)";
+    context.shadowBlur = 12;
+    context.lineWidth = 2;
+    context.setLineDash([5, 4]);
+    context.strokeRect(-69, -18, 128, 36);
+    context.restore();
+  }
 
   context.restore();
 }
@@ -1400,16 +1767,22 @@ function update(deltaSeconds) {
     return;
   }
 
-  if (prefersReducedMotion()) {
+  const reducedMotion = prefersReducedMotion();
+  if (reducedMotion) {
     parallaxPosition = { ...parallaxTarget };
-    return;
+  } else {
+    gameEngine.elapsedTime += deltaSeconds;
+    const easing = 1 - Math.exp(-10 * deltaSeconds);
+    parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * easing;
+    parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * easing;
   }
 
-  gameEngine.elapsedTime += deltaSeconds;
-  const easing = 1 - Math.exp(-10 * deltaSeconds);
-  parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * easing;
-  parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * easing;
-  updatePlayerAnimation(deltaSeconds);
+  if (gameEngine.state === GameState.PLAYING) {
+    updatePlayerMovement(deltaSeconds);
+  }
+  if (!reducedMotion || gameEngine.state === GameState.PLAYING) {
+    updatePlayerAnimation(deltaSeconds);
+  }
 }
 
 function draw() {
@@ -1528,8 +1901,8 @@ const gameEngine = {
   shouldAnimate() {
     return (
       !document.hidden &&
-      !prefersReducedMotion() &&
-      (this.state === GameState.LEVEL_INTRO || this.state === GameState.PLAYING)
+      (this.state === GameState.PLAYING ||
+        (!prefersReducedMotion() && this.state === GameState.LEVEL_INTRO))
     );
   },
 
@@ -1544,19 +1917,14 @@ const gameEngine = {
       return false;
     }
 
+    clearPlayerInputs();
     this.state = nextState;
     this.lastTimestamp = null;
     if (nextState === GameState.LEVEL_INTRO) {
       this.elapsedTime = 0;
       parallaxTarget = { x: 0, y: 0 };
       parallaxPosition = { x: 0, y: 0 };
-      playerCharacter.facing = 1;
-      playerCharacter.animation = PLAYER_ANIMATIONS.IDLE;
-      playerCharacter.animationTime = 0;
-      playerCharacter.transitionTime = PLAYER_TRANSITION_SECONDS;
-      playerCharacter.transitionFromPose = null;
-      playerCharacter.showHitbox = false;
-      updateAnimationPreviewControls();
+      resetPlayerCharacter();
     }
     document.body.dataset.gameState = nextState;
     showScreen(STATE_SCREENS[nextState]);
@@ -1571,6 +1939,24 @@ window.eclipseGame = Object.freeze({
     get animation() {
       return playerCharacter.animation;
     },
+    get x() {
+      return playerCharacter.x;
+    },
+    get y() {
+      return playerCharacter.groundY;
+    },
+    get grounded() {
+      return playerCharacter.grounded;
+    },
+    get falling() {
+      return !playerCharacter.grounded && playerCharacter.velocityY > 0;
+    },
+    get velocity() {
+      return Object.freeze({
+        x: playerCharacter.velocityX,
+        y: playerCharacter.velocityY,
+      });
+    },
     get facing() {
       return playerCharacter.facing < 0 ? "left" : "right";
     },
@@ -1579,6 +1965,24 @@ window.eclipseGame = Object.freeze({
     },
     setAnimation: setPlayerAnimation,
     setFacing: setPlayerFacing,
+    restart: restartLevel,
+  }),
+  periscope: Object.freeze({
+    get selected() {
+      return periscope.selected;
+    },
+    get angle() {
+      return periscope.angle;
+    },
+    get pivot() {
+      return Object.freeze(getPeriscopePivot());
+    },
+    select() {
+      setPeriscopeSelected(true);
+    },
+    deselect() {
+      setPeriscopeSelected(false);
+    },
   }),
   get state() {
     return gameEngine.state;
@@ -1714,8 +2118,16 @@ document.addEventListener("click", (event) => {
       break;
     case "enter-level":
       if (gameEngine.transitionTo(GameState.PLAYING)) {
-        announce("Canvas engine active. Gameplay mechanics are not implemented yet.");
+        announce("Expedition active. Move with A/D or the arrow keys, and jump with W, Up, or Space.");
       }
+      break;
+    case "toggle-periscope":
+      setPeriscopeSelected(!periscope.selected);
+      announce(
+        periscope.selected
+          ? "Periscope selected. Hold Q or E to rotate it."
+          : "Periscope deselected.",
+      );
       break;
     case "pause":
       if (gameEngine.transitionTo(GameState.PAUSED)) {
@@ -1762,31 +2174,188 @@ document.addEventListener("change", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") {
+  if (event.key === "Escape") {
+    if (event.repeat) {
+      return;
+    }
+
+    switch (gameEngine.state) {
+      case GameState.PLAYING:
+        gameEngine.transitionTo(GameState.PAUSED);
+        announce("Expedition paused.");
+        break;
+      case GameState.PAUSED:
+        gameEngine.transitionTo(GameState.PLAYING);
+        announce("Expedition resumed.");
+        break;
+      case GameState.MENU:
+        if (activeScreenId !== STATE_SCREENS[GameState.MENU]) {
+          showMenuPanel(STATE_SCREENS[GameState.MENU]);
+        }
+        break;
+      default:
+        gameEngine.transitionTo(GameState.MENU);
+    }
     return;
   }
 
-  switch (gameEngine.state) {
-    case GameState.PLAYING:
-      gameEngine.transitionTo(GameState.PAUSED);
-      announce("Expedition paused.");
-      break;
-    case GameState.PAUSED:
-      gameEngine.transitionTo(GameState.PLAYING);
-      announce("Expedition resumed.");
-      break;
-    case GameState.MENU:
-      if (activeScreenId !== STATE_SCREENS[GameState.MENU]) {
-        showMenuPanel(STATE_SCREENS[GameState.MENU]);
+  if (event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+
+  if (
+    event.target instanceof HTMLElement &&
+    (event.target.isContentEditable || event.target.matches("input, textarea, select"))
+  ) {
+    return;
+  }
+
+  if (gameEngine.state === GameState.PLAYING || gameEngine.state === GameState.PAUSED) {
+    if (event.code === "KeyR" && !event.repeat) {
+      event.preventDefault();
+      restartLevel();
+      return;
+    }
+
+    if (event.code === "KeyP" && !event.repeat) {
+      event.preventDefault();
+      if (gameEngine.state === GameState.PLAYING) {
+        gameEngine.transitionTo(GameState.PAUSED);
+        announce("Expedition paused.");
+      } else {
+        gameEngine.transitionTo(GameState.PLAYING);
+        announce("Expedition resumed.");
       }
-      break;
-    default:
-      gameEngine.transitionTo(GameState.MENU);
+      return;
+    }
+  }
+
+  if (gameEngine.state !== GameState.PLAYING) {
+    return;
+  }
+
+  const controlButton =
+    event.target instanceof Element ? event.target.closest("[data-player-input]") : null;
+  if (controlButton instanceof HTMLButtonElement && (event.code === "Space" || event.code === "Enter")) {
+    const inputName = controlButton.dataset.playerInput;
+    const source = `control:${event.code}`;
+    activeKeyboardControlInputs.set(event.code, { inputName, source });
+    setPlayerInput(inputName, source, true);
+    event.preventDefault();
+    return;
+  }
+
+  let inputName = null;
+  if (event.code === "KeyA" || event.code === "ArrowLeft") {
+    inputName = "left";
+  } else if (event.code === "KeyD" || event.code === "ArrowRight") {
+    inputName = "right";
+  } else if (event.code === "KeyW" || event.code === "ArrowUp" || event.code === "Space") {
+    inputName = "jump";
+  }
+
+  if (inputName) {
+    setPlayerInput(inputName, `key:${event.code}`, true);
+    event.preventDefault();
+    return;
+  }
+
+  if (event.code === "KeyQ" || event.code === "KeyE") {
+    event.preventDefault();
+    if (!periscope.selected) {
+      if (!event.repeat) {
+        announce("Select the periscope before rotating it.");
+      }
+      return;
+    }
+    if (event.code === "KeyQ") {
+      periscope.rotateLeft = true;
+    } else {
+      periscope.rotateRight = true;
+    }
+    gameEngine.requestRender();
   }
 });
 
+window.addEventListener("keyup", (event) => {
+  const control = activeKeyboardControlInputs.get(event.code);
+  if (control) {
+    setPlayerInput(control.inputName, control.source, false);
+    activeKeyboardControlInputs.delete(event.code);
+  }
+
+  let inputName = null;
+  if (event.code === "KeyA" || event.code === "ArrowLeft") {
+    inputName = "left";
+  } else if (event.code === "KeyD" || event.code === "ArrowRight") {
+    inputName = "right";
+  } else if (event.code === "KeyW" || event.code === "ArrowUp" || event.code === "Space") {
+    inputName = "jump";
+  }
+  if (inputName) {
+    setPlayerInput(inputName, `key:${event.code}`, false);
+  }
+
+  if (event.code === "KeyQ") {
+    periscope.rotateLeft = false;
+  } else if (event.code === "KeyE") {
+    periscope.rotateRight = false;
+  }
+});
+
+document.addEventListener("pointerdown", (event) => {
+  if (!(event.target instanceof Element)) {
+    return;
+  }
+
+  const button = event.target.closest("[data-player-input]");
+  if (!(button instanceof HTMLButtonElement)) {
+    return;
+  }
+
+  const inputName = button.dataset.playerInput;
+  const source = `pointer:${event.pointerId}`;
+  activePlayerPointers.set(event.pointerId, { inputName, source });
+  setPlayerInput(inputName, source, true);
+  event.preventDefault();
+});
+
+function releasePlayerPointer(event) {
+  const control = activePlayerPointers.get(event.pointerId);
+  if (!control) {
+    return;
+  }
+
+  setPlayerInput(control.inputName, control.source, false);
+  activePlayerPointers.delete(event.pointerId);
+}
+
+document.addEventListener("pointerup", releasePlayerPointer);
+document.addEventListener("pointercancel", releasePlayerPointer);
+
+window.addEventListener("blur", clearPlayerInputs);
+
 gameShell.addEventListener("pointermove", (event) => {
   if (gameEngine.state !== GameState.LEVEL_INTRO && gameEngine.state !== GameState.PLAYING) {
+    return;
+  }
+
+  if (periscope.draggingPointerId === event.pointerId) {
+    const point = scenePointFromPointer(event.clientX, event.clientY);
+    const pivot = getPeriscopePivot();
+    const pointerAngle = Math.atan2(point.y - pivot.y, point.x - pivot.x);
+    const angleDelta = Math.atan2(
+      Math.sin(pointerAngle - periscope.dragStartPointerAngle),
+      Math.cos(pointerAngle - periscope.dragStartPointerAngle),
+    );
+    periscope.angle = Math.max(
+      PERISCOPE_ANGLE_LIMITS.min,
+      Math.min(
+        PERISCOPE_ANGLE_LIMITS.max,
+        periscope.dragStartPeriscopeAngle + angleDelta,
+      ),
+    );
+    gameEngine.requestRender();
     return;
   }
 
@@ -1798,6 +2367,45 @@ gameShell.addEventListener("pointermove", (event) => {
 
   gameEngine.requestRender();
 });
+
+gameShell.addEventListener("pointerdown", (event) => {
+  if (gameEngine.state !== GameState.PLAYING || !(event.target instanceof Element)) {
+    return;
+  }
+
+  if (
+    event.target.closest(
+      "button, a, input, textarea, select, .playing-hud, .animation-preview, .gameplay-controls",
+    )
+  ) {
+    return;
+  }
+
+  const point = scenePointFromPointer(event.clientX, event.clientY);
+  if (!isPointerOnPeriscope(point)) {
+    setPeriscopeSelected(false);
+    return;
+  }
+
+  setPeriscopeSelected(true);
+  periscope.draggingPointerId = event.pointerId;
+  const pivot = getPeriscopePivot();
+  periscope.dragStartPointerAngle = Math.atan2(point.y - pivot.y, point.x - pivot.x);
+  periscope.dragStartPeriscopeAngle = periscope.angle;
+  gameShell.setPointerCapture(event.pointerId);
+  announce("Periscope selected. Drag to rotate or hold Q/E.");
+});
+
+function finishPeriscopeDrag(event) {
+  if (periscope.draggingPointerId !== event.pointerId) {
+    return;
+  }
+
+  stopPeriscopeDrag();
+}
+
+gameShell.addEventListener("pointerup", finishPeriscopeDrag);
+gameShell.addEventListener("pointercancel", finishPeriscopeDrag);
 
 gameShell.addEventListener("pointerleave", () => {
   parallaxTarget = { x: 0, y: 0 };
@@ -1816,6 +2424,7 @@ reducedMotionPreference.addEventListener("change", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    clearPlayerInputs();
     if (gameEngine.frameId !== null) {
       window.cancelAnimationFrame(gameEngine.frameId);
       gameEngine.frameId = null;
@@ -1836,5 +2445,6 @@ if ("ResizeObserver" in window) {
 applySettingsToForm();
 updateContinueButton();
 updateAnimationPreviewControls();
+updatePeriscopeControls();
 document.body.dataset.gameState = gameEngine.state;
 gameEngine.start();
