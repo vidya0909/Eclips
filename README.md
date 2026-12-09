@@ -55,7 +55,7 @@ structure, balconies, astronomical instruments, layered night sky, solar
 eclipse, moonlight, atmospheric fog, dust, and stone platforms. Background
 layers shift subtly with pointer movement to provide parallax; ambient motion
 respects the reduced-motion preference. This phase provides scenery and
-platforms; movement and collision behavior are described in Phase 6.
+platforms; movement and collision behavior are described in Phases 6 and 7.
 
 ## Phase 4 Canvas engine
 
@@ -96,3 +96,18 @@ landing use the same fixed-size player hitbox. **R** restarts the level and
 Select the periscope by clicking it in the scene or using the on-screen
 selection button. Hold **Q/E** to rotate it, or drag it with the mouse. On-screen
 hold buttons also provide pointer/touch movement and jumping controls.
+
+## Phase 7 platforms and collisions
+
+The observatory uses shared platform definitions for both Canvas rendering and
+collision: static stone ledges and a floor, a horizontally moving balcony, an
+unstable bridge, a narrow perch, and a decorative shelf that is not collidable.
+The player uses the Phase 6 hitbox for swept vertical landing/underside checks
+and horizontal side collisions. Walking off an edge starts a fall; gaps between
+ledges remain open, with the observatory floor providing a lower landing.
+Grounded players are carried by moving platforms.
+
+The unstable bridge stores a two-second collapse delay for Phase 11; it remains
+solid in this phase. `window.eclipseGame.platforms` provides read-only platform
+snapshots, and `window.eclipseGame.player.supportPlatformId` reports the
+current supporting platform.

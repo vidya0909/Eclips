@@ -96,13 +96,52 @@ const PLAYER_PHYSICS = Object.freeze({
   jumpVelocity: -540,
   maxFallSpeed: 760,
 });
-const PLAYER_PLATFORMS = Object.freeze([
-  Object.freeze({ left: -35, right: 229, top: 437 }),
-  Object.freeze({ left: 263, right: 484, top: 395 }),
-  Object.freeze({ left: 521, right: 745, top: 356 }),
-  Object.freeze({ left: 779, right: 1001, top: 420 }),
-  Object.freeze({ left: 0, right: WIDTH, top: 442 }),
+const PLATFORM_DEFINITIONS = Object.freeze([
+  Object.freeze({ id: "observatory-floor", type: "stone", x: 0, y: 442, width: WIDTH, height: 98, collidable: true }),
+  Object.freeze({ id: "west-landing", type: "stone", x: -35, y: 437, width: 264, height: 61, collidable: true }),
+  Object.freeze({ id: "lower-gallery", type: "stone", x: 263, y: 395, width: 221, height: 57, collidable: true }),
+  Object.freeze({ id: "central-gallery", type: "stone", x: 521, y: 356, width: 224, height: 59, collidable: true }),
+  Object.freeze({ id: "east-landing", type: "stone", x: 779, y: 420, width: 222, height: 63, collidable: true }),
+  Object.freeze({
+    id: "moving-balcony",
+    type: "moving",
+    x: 350,
+    y: 310,
+    width: 88,
+    height: 14,
+    collidable: true,
+    motion: Object.freeze({ axis: "x", amplitude: 38, period: 4.2, phase: 0 }),
+  }),
+  Object.freeze({
+    id: "fractured-bridge",
+    type: "unstable",
+    x: 505,
+    y: 264,
+    width: 90,
+    height: 22,
+    collidable: true,
+    collapseDelaySeconds: 2,
+  }),
+  Object.freeze({ id: "narrow-perch", type: "narrow", x: 620, y: 266, width: 62, height: 18, collidable: true }),
+  Object.freeze({ id: "decorative-shelf", type: "decorative", x: 180, y: 296, width: 108, height: 18, collidable: false }),
 ]);
+
+function createPlatformState(definition) {
+  return {
+    ...definition,
+    originX: definition.x,
+    originY: definition.y,
+    previousX: definition.x,
+    previousY: definition.y,
+    previousOffset: 0,
+    deltaX: 0,
+    deltaY: 0,
+    elapsed: 0,
+    active: true,
+  };
+}
+
+const platforms = PLATFORM_DEFINITIONS.map(createPlatformState);
 const PERISCOPE_DEFAULT_ANGLE = -0.72;
 const PERISCOPE_ROTATION_SPEED = 0.9;
 const PERISCOPE_ANGLE_LIMITS = Object.freeze({ min: -1.35, max: 0.35 });
@@ -197,6 +236,7 @@ let settings = loadSettings(readStoredJson(SETTINGS_KEY));
 let activeScreenId = STATE_SCREENS[GameState.MENU];
 let parallaxTarget = { x: 0, y: 0 };
 let parallaxPosition = { x: 0, y: 0 };
+let previousPlatformOffset = 0;
 const reducedMotionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const dustMotes = Array.from({ length: 58 }, (_, index) => ({
@@ -214,6 +254,7 @@ const playerCharacter = {
   velocityX: 0,
   velocityY: 0,
   grounded: true,
+  supportPlatformId: "central-gallery",
   facing: 1,
   animation: PLAYER_ANIMATIONS.IDLE,
   animationTime: 0,
@@ -876,39 +917,214 @@ function getPlatformOffset() {
   return parallaxPosition.x * 0.82;
 }
 
-function playerOverlapsPlatform(playerX, platform, offset) {
-  const left = platform.left + offset;
-  const right = platform.right + offset;
-  const halfWidth = PLAYER_HITBOX.width / 2;
-  return playerX + halfWidth > left && playerX - halfWidth < right;
+function getPlatformBounds(platform, previous = false) {
+  const x = previous ? platform.previousX : platform.x;
+  const y = previous ? platform.previousY : platform.y;
+  const offset = previous ? platform.previousOffset : getPlatformOffset();
+  return {
+    left: x + offset,
+    right: x + offset + platform.width,
+    top: y,
+    bottom: y + platform.height,
+  };
+}
+
+function isCollidablePlatform(platform) {
+  return platform.active && platform.collidable;
+}
+
+function overlapsHorizontally(left, right, bounds) {
+  return left < bounds.right && right > bounds.left;
+}
+
+function overlapsVertically(top, bottom, bounds) {
+  return top < bounds.bottom && bottom > bounds.top;
+}
+
+function updatePlatforms(deltaSeconds) {
+  const currentOffset = getPlatformOffset();
+  for (const platform of platforms) {
+    platform.previousX = platform.x;
+    platform.previousY = platform.y;
+    platform.previousOffset = previousPlatformOffset;
+
+    if (platform.motion) {
+      platform.elapsed += deltaSeconds;
+      const progress =
+        (platform.elapsed / platform.motion.period) * Math.PI * 2 + platform.motion.phase;
+      const displacement = Math.sin(progress) * platform.motion.amplitude;
+      if (platform.motion.axis === "x") {
+        platform.x = platform.originX + displacement;
+      } else {
+        platform.y = platform.originY + displacement;
+      }
+    }
+
+    platform.deltaX =
+      platform.x - platform.previousX + currentOffset - previousPlatformOffset;
+    platform.deltaY = platform.y - platform.previousY;
+  }
+  previousPlatformOffset = currentOffset;
+}
+
+function resetPlatforms() {
+  previousPlatformOffset = getPlatformOffset();
+  for (const platform of platforms) {
+    platform.x = platform.originX;
+    platform.y = platform.originY;
+    platform.previousX = platform.originX;
+    platform.previousY = platform.originY;
+    platform.previousOffset = previousPlatformOffset;
+    platform.deltaX = 0;
+    platform.deltaY = 0;
+    platform.elapsed = 0;
+    platform.active = true;
+  }
 }
 
 function findPlayerSupport() {
-  const offset = getPlatformOffset();
-  return PLAYER_PLATFORMS.find(
-    (platform) =>
-      Math.abs(platform.top - playerCharacter.groundY) < 1 &&
-      playerOverlapsPlatform(playerCharacter.x, platform, offset),
-  );
-}
-
-function findPlayerLanding(previousFootY, nextFootY) {
-  const offset = getPlatformOffset();
-  let landing = null;
-  for (const platform of PLAYER_PLATFORMS) {
+  const hitbox = getPlayerHitbox();
+  let support = null;
+  for (const platform of platforms) {
+    if (!isCollidablePlatform(platform)) {
+      continue;
+    }
+    const bounds = getPlatformBounds(platform);
     if (
-      previousFootY <= platform.top &&
-      nextFootY >= platform.top &&
-      playerOverlapsPlatform(playerCharacter.x, platform, offset) &&
-      (landing === null || platform.top < landing.top)
+      Math.abs(bounds.top - playerCharacter.groundY) < 1 &&
+      overlapsHorizontally(hitbox.x, hitbox.x + hitbox.width, bounds) &&
+      (support === null || bounds.top < getPlatformBounds(support).top)
     ) {
-      landing = platform;
+      support = platform;
     }
   }
-  return landing;
+  return support;
+}
+
+function resolvePlayerHorizontalCollisions(previousX, proposedX) {
+  const halfWidth = PLAYER_HITBOX.width / 2;
+  const playerTop = playerCharacter.groundY - PLAYER_HITBOX.height;
+  const playerBottom = playerCharacter.groundY;
+  let resolvedX = proposedX;
+  let blocked = false;
+
+  for (const platform of platforms) {
+    if (!isCollidablePlatform(platform)) {
+      continue;
+    }
+    const bounds = getPlatformBounds(platform);
+    const previousBounds = getPlatformBounds(platform, true);
+    if (!overlapsVertically(playerTop, playerBottom, bounds)) {
+      continue;
+    }
+
+    const previousPlayerLeft = previousX - halfWidth;
+    const previousPlayerRight = previousX + halfWidth;
+    const nextPlayerLeft = resolvedX - halfWidth;
+    const nextPlayerRight = resolvedX + halfWidth;
+    let collisionSide = 0;
+
+    if (
+      previousPlayerRight <= previousBounds.left &&
+      nextPlayerRight > bounds.left
+    ) {
+      collisionSide = -1;
+    } else if (
+      previousPlayerLeft >= previousBounds.right &&
+      nextPlayerLeft < bounds.right
+    ) {
+      collisionSide = 1;
+    } else if (overlapsHorizontally(nextPlayerLeft, nextPlayerRight, bounds)) {
+      const relativeMovement = resolvedX - previousX - platform.deltaX;
+      if (relativeMovement > 0) {
+        collisionSide = -1;
+      } else if (relativeMovement < 0) {
+        collisionSide = 1;
+      } else {
+        collisionSide =
+          previousX < (bounds.left + bounds.right) / 2 ? -1 : 1;
+      }
+    }
+
+    if (collisionSide < 0) {
+      const stoppedX = bounds.left - halfWidth;
+      if (resolvedX > stoppedX) {
+        resolvedX = stoppedX;
+        blocked = true;
+      }
+    } else if (collisionSide > 0) {
+      const stoppedX = bounds.right + halfWidth;
+      if (resolvedX < stoppedX) {
+        resolvedX = stoppedX;
+        blocked = true;
+      }
+    }
+  }
+
+  const boundedX = Math.max(
+    halfWidth,
+    Math.min(WIDTH - halfWidth, resolvedX),
+  );
+  return { x: boundedX, blocked: blocked || boundedX !== proposedX };
+}
+
+function findPlayerVerticalCollision(previousFootY, nextFootY) {
+  const hitboxX = playerCharacter.x - PLAYER_HITBOX.width / 2;
+  const hitboxRight = hitboxX + PLAYER_HITBOX.width;
+  const previousTop = previousFootY - PLAYER_HITBOX.height;
+  const nextTop = nextFootY - PLAYER_HITBOX.height;
+  let collision = null;
+
+  for (const platform of platforms) {
+    if (!isCollidablePlatform(platform)) {
+      continue;
+    }
+    const bounds = getPlatformBounds(platform);
+    const previousBounds = getPlatformBounds(platform, true);
+    if (!overlapsHorizontally(hitboxX, hitboxRight, bounds)) {
+      continue;
+    }
+
+    if (
+      nextFootY >= previousFootY &&
+      previousFootY <= previousBounds.top &&
+      nextFootY >= bounds.top &&
+      (collision === null || bounds.top < collision.bounds.top)
+    ) {
+      collision = { type: "landing", platform, bounds };
+    } else if (
+      nextFootY < previousFootY &&
+      previousTop >= previousBounds.bottom &&
+      nextTop <= bounds.bottom &&
+      (collision === null ||
+        (collision.type === "ceiling" && bounds.bottom > collision.bounds.bottom))
+    ) {
+      collision = { type: "ceiling", platform, bounds };
+    }
+  }
+
+  return collision;
 }
 
 function updatePlayerMovement(deltaSeconds) {
+  updatePlatforms(deltaSeconds);
+
+  let support = playerCharacter.grounded
+    ? platforms.find((platform) => platform.id === playerCharacter.supportPlatformId)
+    : null;
+  if (support && isCollidablePlatform(support)) {
+    playerCharacter.x += support.deltaX;
+    playerCharacter.groundY += support.deltaY;
+  } else if (playerCharacter.grounded) {
+    support = findPlayerSupport();
+    if (!support) {
+      playerCharacter.grounded = false;
+      playerCharacter.supportPlatformId = null;
+      playerCharacter.velocityY = 0;
+      setPlayerAnimation(PLAYER_ANIMATIONS.FALL, false);
+    }
+  }
+
   const input = playerCharacter.input;
   const direction = Number(input.right.size > 0) - Number(input.left.size > 0);
 
@@ -933,18 +1149,32 @@ function updatePlayerMovement(deltaSeconds) {
     }
   }
 
-  playerCharacter.x = Math.max(
+  const previousX = playerCharacter.x;
+  const requestedX = previousX + playerCharacter.velocityX * deltaSeconds;
+  const boundedX = Math.max(
     PLAYER_HITBOX.width / 2,
     Math.min(
       WIDTH - PLAYER_HITBOX.width / 2,
-      playerCharacter.x + playerCharacter.velocityX * deltaSeconds,
+      requestedX,
     ),
   );
+  const horizontalResult = resolvePlayerHorizontalCollisions(previousX, boundedX);
+  playerCharacter.x = horizontalResult.x;
+  if (horizontalResult.blocked) {
+    playerCharacter.velocityX = 0;
+  }
 
-  if (playerCharacter.grounded && !findPlayerSupport()) {
-    playerCharacter.grounded = false;
-    playerCharacter.velocityY = 0;
-    setPlayerAnimation(PLAYER_ANIMATIONS.FALL, false);
+  if (playerCharacter.grounded) {
+    support = findPlayerSupport();
+    if (support) {
+      playerCharacter.supportPlatformId = support.id;
+      playerCharacter.groundY = getPlatformBounds(support).top;
+    } else {
+      playerCharacter.grounded = false;
+      playerCharacter.supportPlatformId = null;
+      playerCharacter.velocityY = 0;
+      setPlayerAnimation(PLAYER_ANIMATIONS.FALL, false);
+    }
   }
 
   if (playerCharacter.grounded) {
@@ -979,14 +1209,20 @@ function updatePlayerMovement(deltaSeconds) {
       playerCharacter.velocityY + PLAYER_PHYSICS.gravity * deltaSeconds,
     );
     const nextFootY = previousFootY + playerCharacter.velocityY * deltaSeconds;
-    const landing = findPlayerLanding(previousFootY, nextFootY);
-    if (landing) {
-      playerCharacter.groundY = landing.top;
+    const collision = findPlayerVerticalCollision(previousFootY, nextFootY);
+    if (collision && collision.type === "landing") {
+      playerCharacter.groundY = collision.bounds.top;
       playerCharacter.velocityY = 0;
       playerCharacter.grounded = true;
+      playerCharacter.supportPlatformId = collision.platform.id;
       setPlayerAnimation(PLAYER_ANIMATIONS.LAND, false);
+    } else if (collision && collision.type === "ceiling") {
+      playerCharacter.groundY = collision.bounds.bottom + PLAYER_HITBOX.height;
+      playerCharacter.velocityY = 0;
+      playerCharacter.supportPlatformId = null;
     } else {
       playerCharacter.groundY = nextFootY;
+      playerCharacter.supportPlatformId = null;
     }
   }
 
@@ -1029,6 +1265,7 @@ function tryJump() {
   }
 
   playerCharacter.grounded = false;
+  playerCharacter.supportPlatformId = null;
   playerCharacter.velocityY = PLAYER_PHYSICS.jumpVelocity;
   setPlayerAnimation(PLAYER_ANIMATIONS.JUMP, false);
   return true;
@@ -1055,11 +1292,13 @@ function clearPlayerInputs() {
 
 function resetPlayerCharacter() {
   clearPlayerInputs();
+  resetPlatforms();
   playerCharacter.x = playerCharacter.spawnX;
   playerCharacter.groundY = playerCharacter.spawnGroundY;
   playerCharacter.velocityX = 0;
   playerCharacter.velocityY = 0;
   playerCharacter.grounded = true;
+  playerCharacter.supportPlatformId = null;
   playerCharacter.facing = 1;
   playerCharacter.animation = PLAYER_ANIMATIONS.IDLE;
   playerCharacter.animationTime = 0;
@@ -1067,6 +1306,8 @@ function resetPlayerCharacter() {
   playerCharacter.transitionTime = PLAYER_TRANSITION_SECONDS;
   playerCharacter.transitionFromPose = null;
   playerCharacter.showHitbox = false;
+  const support = findPlayerSupport();
+  playerCharacter.supportPlatformId = support ? support.id : null;
   periscope.angle = PERISCOPE_DEFAULT_ANGLE;
   periscope.selected = false;
   updateAnimationPreviewControls();
@@ -1078,9 +1319,9 @@ function restartLevel() {
     return false;
   }
 
-  resetPlayerCharacter();
   parallaxTarget = { x: 0, y: 0 };
   parallaxPosition = { x: 0, y: 0 };
+  resetPlayerCharacter();
   if (gameEngine.state === GameState.PAUSED) {
     gameEngine.transitionTo(GameState.PLAYING);
   } else {
@@ -1655,51 +1896,69 @@ function drawEnvironmentalFog(time, offset) {
 function drawStonePlatforms(offset) {
   context.save();
   context.translate(offset * 0.82, 0);
-  drawStonePlatform(-35, 437, 264, 61);
-  drawStonePlatform(263, 395, 221, 57);
-  drawStonePlatform(521, 356, 224, 59);
-  drawStonePlatform(779, 420, 222, 63);
+  for (const platform of platforms) {
+    drawStonePlatform(
+      platform.x,
+      platform.y,
+      platform.width,
+      platform.height,
+      platform.type,
+    );
+  }
   context.restore();
 }
 
-function drawStonePlatform(x, y, width, height) {
+function drawStonePlatform(x, y, width, height, type) {
   context.save();
+  if (type === "decorative") {
+    context.globalAlpha = 0.42;
+  }
+  const isMoving = type === "moving";
+  const isUnstable = type === "unstable";
+  const isNarrow = type === "narrow";
+  const bevel = Math.min(8, width * 0.12);
+  const topDepth = Math.min(17, Math.max(6, height * 0.42));
+  const frontTop = Math.min(9, height * 0.25);
   context.shadowColor = "rgba(4, 7, 13, 0.55)";
   context.shadowBlur = 16;
   context.shadowOffsetY = 9;
   const front = context.createLinearGradient(x, y, x, y + height);
-  front.addColorStop(0, "#56515a");
-  front.addColorStop(0.2, "#343844");
+  front.addColorStop(0, isMoving ? "#62594f" : isUnstable ? "#5d4c4a" : "#56515a");
+  front.addColorStop(0.2, isMoving ? "#3d3c43" : "#343844");
   front.addColorStop(1, "#1c2431");
   context.fillStyle = front;
   context.beginPath();
-  context.moveTo(x + 8, y + 9);
+  context.moveTo(x + bevel, y + frontTop);
   context.lineTo(x + width - 12, y);
-  context.lineTo(x + width, y + 8);
+  context.lineTo(x + width, y + frontTop);
   context.lineTo(x + width - 3, y + height);
   context.lineTo(x, y + height - 4);
   context.closePath();
   context.fill();
   context.restore();
 
-  const top = context.createLinearGradient(x, y, x, y + 16);
-  top.addColorStop(0, "#a18a77");
-  top.addColorStop(0.4, "#756760");
+  context.save();
+  if (type === "decorative") {
+    context.globalAlpha = 0.42;
+  }
+  const top = context.createLinearGradient(x, y, x, y + topDepth);
+  top.addColorStop(0, isMoving ? "#c7a77e" : isUnstable ? "#a98772" : "#a18a77");
+  top.addColorStop(0.4, isNarrow ? "#806f64" : "#756760");
   top.addColorStop(1, "#47434b");
   context.fillStyle = top;
   context.beginPath();
-  context.moveTo(x + 8, y + 8);
+  context.moveTo(x + bevel, y + frontTop);
   context.lineTo(x + width - 12, y);
-  context.lineTo(x + width, y + 8);
-  context.lineTo(x + width - 10, y + 17);
-  context.lineTo(x + 7, y + 18);
+  context.lineTo(x + width, y + frontTop);
+  context.lineTo(x + width - 10, y + topDepth);
+  context.lineTo(x + 7, y + Math.min(height - 1, topDepth + 1));
   context.closePath();
   context.fill();
 
   context.strokeStyle = "rgba(240, 207, 165, 0.46)";
   context.lineWidth = 2;
   context.beginPath();
-  context.moveTo(x + 9, y + 8);
+  context.moveTo(x + bevel + 1, y + frontTop);
   context.lineTo(x + width - 12, y + 1);
   context.stroke();
 
@@ -1707,15 +1966,36 @@ function drawStonePlatform(x, y, width, height) {
   context.lineWidth = 2;
   for (let seam = x + 43; seam < x + width - 14; seam += 47) {
     context.beginPath();
-    context.moveTo(seam, y + 21);
-    context.lineTo(seam - 2, y + height - 5);
+    context.moveTo(seam, y + Math.min(height - 3, topDepth + 5));
+    context.lineTo(seam - 2, y + height - Math.min(5, height * 0.12));
     context.stroke();
   }
 
-  context.fillStyle = "rgba(215, 191, 160, 0.18)";
-  context.fillRect(x + 11, y + 22, Math.min(42, width * 0.2), 2);
-  context.fillStyle = "rgba(9, 14, 23, 0.4)";
-  context.fillRect(x + 12, y + height - 12, width - 25, 2);
+  if (isMoving) {
+    context.strokeStyle = "rgba(233, 195, 139, 0.8)";
+    context.lineWidth = 2;
+    for (const railX of [x + width * 0.28, x + width * 0.72]) {
+      context.beginPath();
+      context.moveTo(railX, y + height - 2);
+      context.lineTo(railX, y + height + 5);
+      context.stroke();
+    }
+  } else if (isUnstable) {
+    context.strokeStyle = "rgba(31, 24, 29, 0.78)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(x + width * 0.36, y + topDepth);
+    context.lineTo(x + width * 0.43, y + topDepth + 5);
+    context.lineTo(x + width * 0.38, y + topDepth + 9);
+    context.lineTo(x + width * 0.47, y + height - 3);
+    context.moveTo(x + width * 0.72, y + topDepth + 2);
+    context.lineTo(x + width * 0.66, y + topDepth + 7);
+    context.stroke();
+  } else if (isNarrow) {
+    context.fillStyle = "rgba(234, 207, 169, 0.22)";
+    context.fillRect(x + 12, y + topDepth + 1, Math.max(0, width - 24), 2);
+  }
+  context.restore();
 }
 
 function drawDustAndLight(time, parallax) {
@@ -1948,6 +2228,9 @@ window.eclipseGame = Object.freeze({
     get grounded() {
       return playerCharacter.grounded;
     },
+    get supportPlatformId() {
+      return playerCharacter.supportPlatformId;
+    },
     get falling() {
       return !playerCharacter.grounded && playerCharacter.velocityY > 0;
     },
@@ -1984,6 +2267,26 @@ window.eclipseGame = Object.freeze({
       setPeriscopeSelected(false);
     },
   }),
+  get platforms() {
+    return Object.freeze(
+      platforms.map((platform) =>
+        Object.freeze({
+          id: platform.id,
+          type: platform.type,
+          x: platform.x,
+          y: platform.y,
+          width: platform.width,
+          height: platform.height,
+          collidable: platform.collidable,
+          active: platform.active,
+          collapseDelaySeconds:
+            platform.collapseDelaySeconds === undefined
+              ? null
+              : platform.collapseDelaySeconds,
+        }),
+      ),
+    );
+  },
   get state() {
     return gameEngine.state;
   },
