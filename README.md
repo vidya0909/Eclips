@@ -110,6 +110,8 @@ Grounded players are carried by moving platforms.
 
 The unstable bridge stores a two-second collapse delay for Phase 11; it remains
 solid in this phase. `window.eclipseGame.platforms` provides read-only platform
+snapshots, and `window.eclipseGame.player.supportPlatformId` reports the
+current supporting platform.
 
 ## Phase 8 periscope rotation
 
@@ -118,6 +120,16 @@ instruments with individual rotation limits. The selected scope is highlighted
 in the scene and in the control panel, which shows its angle and the reflected
 light direction. Click and drag a scope or hold **Q/E** to rotate it; clicking
 empty scene space clears the selection. The faint direction guides describe
-light entering and leaving the selected mirror, but do not yet drive a puzzle. `window.eclipseGame.platforms` provides read-only platform
-snapshots, and `window.eclipseGame.player.supportPlatformId` reports the
-current supporting platform.
+light entering and leaving the selected mirror, but do not yet drive a puzzle.
+
+## Phase 9 light and shadow
+
+The sun aperture sends a geometrically traced ray through connected finite
+periscope mirrors. Each mirror reflects the incoming vector using its current
+angle; stone columns, walls, and solid platforms stop the ray. The eclipse
+corona is treated as an extended source: its rays project a moving penumbra and
+umbra from the east pillar onto the floor. Beam glow pulses, while the
+source-driven shadow boundaries move smoothly. `window.eclipseGame.light`
+exposes read-only ray segments, mirror hits, impact, and shadow bounds for
+inspection. On narrow screens, the two instruments reposition and scale down
+to keep their connected beam path visible.

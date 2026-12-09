@@ -143,15 +143,47 @@ function createPlatformState(definition) {
 
 const platforms = PLATFORM_DEFINITIONS.map(createPlatformState);
 const PERISCOPE_ROTATION_SPEED = 0.9;
+const PERISCOPE_MIRROR_HALF_LENGTH = 12;
+const LIGHT_RAY_EPSILON = 0.02;
+const STONE_COLUMN_DEFINITIONS = Object.freeze([
+  Object.freeze({ id: "west-column", x: 177, y: 272, width: 23, height: 112 }),
+  Object.freeze({ id: "central-column", x: 527, y: 283, width: 25, height: 102 }),
+  Object.freeze({ id: "east-shadow-pillar", x: 681, y: 248, width: 24, height: 137 }),
+  Object.freeze({ id: "far-east-column", x: 965, y: 248, width: 24, height: 137 }),
+]);
+const LIGHT_WALL_BLOCKERS = Object.freeze([
+  Object.freeze({ id: "west-wall", x: -30, y: 302, width: 194, height: 83 }),
+  Object.freeze({ id: "central-wall", x: 552, y: 291, width: 146, height: 91 }),
+  Object.freeze({ id: "east-wall", x: 692, y: 257, width: 288, height: 129 }),
+]);
+const LIGHT_SOURCES = Object.freeze([
+  Object.freeze({
+    id: "sun-aperture",
+    name: "Sun aperture",
+    x: 48,
+    y: 209.18,
+    mobileY: 202.375,
+    aimAtId: "west-gallery",
+    radius: 7,
+  }),
+  Object.freeze({
+    id: "eclipse-corona",
+    name: "Eclipse corona",
+    x: 738,
+    y: 147,
+    radius: 14,
+  }),
+]);
 const PERISCOPE_DEFINITIONS = Object.freeze([
   Object.freeze({
     id: "west-gallery",
     name: "West Gallery",
     x: 345,
     y: 260,
-    mobilePosition: Object.freeze({ x: 565, y: 210 }),
+    mobilePosition: Object.freeze({ x: 540, y: 230 }),
+    mobileScale: 0.5,
     scale: 0.92,
-    angle: -0.72,
+    angle: -0.755,
     limits: Object.freeze({ min: -1.35, max: 0.35 }),
     lightInputDirection: Object.freeze({ x: 1, y: 0 }),
   }),
@@ -160,11 +192,12 @@ const PERISCOPE_DEFINITIONS = Object.freeze([
     name: "East Gallery",
     x: 495,
     y: 252,
-    mobilePosition: Object.freeze({ x: 610, y: 320 }),
+    mobilePosition: Object.freeze({ x: 620, y: 226 }),
+    mobileScale: 0.4,
     scale: 0.72,
     angle: -0.52,
     limits: Object.freeze({ min: -1.2, max: 0.4 }),
-    lightInputDirection: Object.freeze({ x: -1, y: 0 }),
+    lightInputDirection: Object.freeze({ x: 1, y: 0 }),
   }),
 ]);
 
@@ -176,6 +209,18 @@ function normalizeDirection(direction) {
   return { x: direction.x / length, y: direction.y / length };
 }
 
+function reflectDirection(direction, mirrorLineAngle) {
+  const normal = {
+    x: -Math.sin(mirrorLineAngle),
+    y: Math.cos(mirrorLineAngle),
+  };
+  const projection = direction.x * normal.x + direction.y * normal.y;
+  return normalizeDirection({
+    x: direction.x - 2 * projection * normal.x,
+    y: direction.y - 2 * projection * normal.y,
+  });
+}
+
 class Periscope {
   constructor(definition) {
     this.id = definition.id;
@@ -183,6 +228,7 @@ class Periscope {
     this.x = definition.x;
     this.y = definition.y;
     this.mobilePosition = definition.mobilePosition;
+    this.mobileScale = definition.mobileScale;
     this.scale = definition.scale;
     this.initialAngle = Math.max(
       definition.limits.min,
@@ -191,10 +237,12 @@ class Periscope {
     this.angle = this.initialAngle;
     this.rotationLimits = Object.freeze({ ...definition.limits });
     this.rotationSpeed = PERISCOPE_ROTATION_SPEED;
-    this.lightInputDirection = Object.freeze(
+    this.baseLightInputDirection = Object.freeze(
       normalizeDirection(definition.lightInputDirection),
     );
+    this.lightInputDirection = this.baseLightInputDirection;
     this.lightOutputDirection = Object.freeze({ x: 0, y: 0 });
+    this.illuminated = false;
     this.mirrorAngleOffset = Math.PI / 4;
     this.selected = false;
     this.rotateCounterclockwise = false;
@@ -208,9 +256,10 @@ class Periscope {
 
   getPivot(parallaxOffset = 0) {
     const position = this.getPosition();
+    const scale = this.getScale();
     return {
       x: position.x + parallaxOffset,
-      y: position.y - 21 * this.scale,
+      y: position.y - 21 * scale,
     };
   }
 
@@ -221,25 +270,58 @@ class Periscope {
     return { x: this.x, y: this.y };
   }
 
+  getScale() {
+    if (window.innerWidth <= 760 && this.mobileScale) {
+      return this.mobileScale;
+    }
+    return this.scale;
+  }
+
   getMirrorPoint(parallaxOffset = 0) {
     const pivot = this.getPivot(parallaxOffset);
+    const scale = this.getScale();
     return {
-      x: pivot.x + Math.cos(this.angle) * 50 * this.scale,
-      y: pivot.y + Math.sin(this.angle) * 50 * this.scale,
+      x: pivot.x + Math.cos(this.angle) * 50 * scale,
+      y: pivot.y + Math.sin(this.angle) * 50 * scale,
     };
+  }
+
+  getMirrorSegment(parallaxOffset = 0) {
+    const center = this.getMirrorPoint(parallaxOffset);
+    const mirrorLineAngle = this.angle + this.mirrorAngleOffset;
+    const halfLength = PERISCOPE_MIRROR_HALF_LENGTH * this.getScale();
+    const tangent = {
+      x: Math.cos(mirrorLineAngle) * halfLength,
+      y: Math.sin(mirrorLineAngle) * halfLength,
+    };
+    return {
+      start: { x: center.x - tangent.x, y: center.y - tangent.y },
+      end: { x: center.x + tangent.x, y: center.y + tangent.y },
+    };
+  }
+
+  setLightInputDirection(direction) {
+    const normalized = normalizeDirection(direction);
+    const changed =
+      Math.abs(normalized.x - this.lightInputDirection.x) > 0.0001 ||
+      Math.abs(normalized.y - this.lightInputDirection.y) > 0.0001;
+    this.lightInputDirection = Object.freeze(normalized);
+    this.updateLightOutputDirection();
+    return changed;
   }
 
   containsPoint(point, parallaxOffset = 0) {
     const pivot = this.getPivot(parallaxOffset);
+    const scale = this.getScale();
     const cosine = Math.cos(this.angle);
     const sine = Math.sin(this.angle);
     const start = {
-      x: pivot.x - 66 * this.scale * cosine,
-      y: pivot.y - 66 * this.scale * sine,
+      x: pivot.x - 66 * scale * cosine,
+      y: pivot.y - 66 * scale * sine,
     };
     const end = {
-      x: pivot.x + 57 * this.scale * cosine,
-      y: pivot.y + 57 * this.scale * sine,
+      x: pivot.x + 57 * scale * cosine,
+      y: pivot.y + 57 * scale * sine,
     };
     const segmentX = end.x - start.x;
     const segmentY = end.y - start.y;
@@ -256,7 +338,7 @@ class Periscope {
     const closestY = start.y + segmentY * progress;
     return (
       Math.hypot(point.x - closestX, point.y - closestY) <=
-      18 * this.scale
+      18 * scale
     );
   }
 
@@ -279,18 +361,8 @@ class Periscope {
 
   updateLightOutputDirection() {
     const mirrorLineAngle = this.angle + this.mirrorAngleOffset;
-    const normal = {
-      x: -Math.sin(mirrorLineAngle),
-      y: Math.cos(mirrorLineAngle),
-    };
-    const projection =
-      this.lightInputDirection.x * normal.x +
-      this.lightInputDirection.y * normal.y;
     this.lightOutputDirection = Object.freeze(
-      normalizeDirection({
-        x: this.lightInputDirection.x - 2 * projection * normal.x,
-        y: this.lightInputDirection.y - 2 * projection * normal.y,
-      }),
+      reflectDirection(this.lightInputDirection, mirrorLineAngle),
     );
   }
 
@@ -318,6 +390,8 @@ class Periscope {
     this.dragStartPointerAngle = 0;
     this.dragStartPeriscopeAngle = this.initialAngle;
     this.rotationFeedbackSeconds = 0;
+    this.illuminated = false;
+    this.setLightInputDirection(this.baseLightInputDirection);
     this.updateLightOutputDirection();
   }
 
@@ -452,6 +526,13 @@ const periscopes = PERISCOPE_DEFINITIONS.map(
   (definition) => new Periscope(definition),
 );
 let selectedPeriscope = null;
+let lightSimulation = {
+  sources: [],
+  segments: [],
+  reflections: [],
+  impact: null,
+  shadow: null,
+};
 const activePlayerPointers = new Map();
 const activeKeyboardControlInputs = new Map();
 
@@ -754,6 +835,7 @@ function drawTelescope() {
 function drawEnvironmentScene(timeMilliseconds) {
   prepareCanvas();
   const time = prefersReducedMotion() ? 0 : timeMilliseconds / 1000;
+  lightSimulation = traceLightSimulation(time, parallaxPosition.x);
 
   const sky = context.createLinearGradient(0, 0, 0, HEIGHT);
   sky.addColorStop(0, "#080f1d");
@@ -770,11 +852,427 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawObservatoryDome(parallaxPosition.x * 0.3);
   drawBalconiesAndWalls(parallaxPosition.x * 0.52);
   drawEnvironmentalFog(time, parallaxPosition.x * 0.65);
+  drawLightBeams(lightSimulation, time);
   drawAstronomicalInstruments(parallaxPosition.x * 0.76);
   drawStonePlatforms(parallaxPosition.x);
+  drawUmbraPenumbra(lightSimulation.shadow, time);
   drawPlayerCharacter();
   drawDustAndLight(time, parallaxPosition);
   drawEnvironmentVignette();
+}
+
+function traceLightSimulation(time, parallaxOffset) {
+  const wallOffset = parallaxOffset * 0.52;
+  const instrumentOffset = parallaxOffset * 0.76;
+  const platformOffset = parallaxOffset * 0.82;
+  const aperture = LIGHT_SOURCES.find((source) => source.id === "sun-aperture");
+  const apertureSource = {
+    id: aperture.id,
+    name: aperture.name,
+    x: aperture.x + wallOffset,
+    y: window.innerWidth <= 760 ? aperture.mobileY : aperture.y,
+    radius: aperture.radius,
+  };
+  const previousDirections = periscopes.map((periscope) => ({
+    illuminated: periscope.illuminated,
+    input: periscope.lightInputDirection,
+    output: periscope.lightOutputDirection,
+  }));
+  for (const periscope of periscopes) {
+    periscope.illuminated = false;
+    periscope.setLightInputDirection(periscope.baseLightInputDirection);
+  }
+
+  const blockers = [
+    ...LIGHT_WALL_BLOCKERS.map((blocker) => ({
+      ...blocker,
+      x: blocker.x + wallOffset,
+    })),
+    ...STONE_COLUMN_DEFINITIONS.map((column) => ({
+      ...column,
+      x: column.x + wallOffset,
+    })),
+    ...platforms
+      .filter(isCollidablePlatform)
+      .map((platform) => {
+        const bounds = getPlatformBounds(platform);
+        return {
+          id: platform.id,
+          x: bounds.left + platformOffset,
+          y: bounds.top,
+          width: bounds.right - bounds.left,
+          height: bounds.bottom - bounds.top,
+        };
+      }),
+  ];
+  const segments = [];
+  const reflections = [];
+  const visitedPeriscopes = new Set();
+  let origin = { x: apertureSource.x, y: apertureSource.y };
+  const firstMirror = periscopes.find(
+    (periscope) => periscope.id === aperture.aimAtId,
+  );
+  const firstMirrorPoint = firstMirror.getMirrorPoint(instrumentOffset);
+  let direction = normalizeDirection({
+    x: firstMirrorPoint.x - origin.x,
+    y: firstMirrorPoint.y - origin.y,
+  });
+  apertureSource.direction = direction;
+  let impact = null;
+
+  for (let bounce = 0; bounce <= periscopes.length; bounce += 1) {
+    let nearest = {
+      type: "boundary",
+      distance: getRayBoundaryDistance(origin, direction),
+    };
+
+    for (const blocker of blockers) {
+      const distance = getRayRectangleDistance(origin, direction, blocker);
+      if (distance !== null && distance < nearest.distance) {
+        nearest = { type: "blocker", distance, blocker };
+      }
+    }
+
+    for (const periscope of periscopes) {
+      if (visitedPeriscopes.has(periscope.id)) {
+        continue;
+      }
+      const mirror = periscope.getMirrorSegment(instrumentOffset);
+      const hit = getRaySegmentIntersection(
+        origin,
+        direction,
+        mirror.start,
+        mirror.end,
+      );
+      if (hit && hit.distance < nearest.distance) {
+        nearest = { type: "mirror", distance: hit.distance, periscope, point: hit.point };
+      }
+    }
+
+    const end = nearest.point || {
+      x: origin.x + direction.x * nearest.distance,
+      y: origin.y + direction.y * nearest.distance,
+    };
+    segments.push({
+      from: origin,
+      to: end,
+      kind: nearest.type,
+      targetId: nearest.blocker ? nearest.blocker.id : nearest.periscope ? nearest.periscope.id : null,
+    });
+
+    if (nearest.type !== "mirror") {
+      if (nearest.type === "blocker") {
+        impact = {
+          point: end,
+          targetId: nearest.blocker.id,
+        };
+      }
+      break;
+    }
+
+    const incoming = direction;
+    const periscope = nearest.periscope;
+    periscope.illuminated = true;
+    periscope.setLightInputDirection(incoming);
+    direction = periscope.lightOutputDirection;
+    reflections.push({
+      periscopeId: periscope.id,
+      point: end,
+      incoming,
+      outgoing: direction,
+    });
+    visitedPeriscopes.add(periscope.id);
+    origin = {
+      x: end.x + direction.x * LIGHT_RAY_EPSILON,
+      y: end.y + direction.y * LIGHT_RAY_EPSILON,
+    };
+  }
+
+  const corona = LIGHT_SOURCES.find((source) => source.id === "eclipse-corona");
+  const sourceDrift = prefersReducedMotion() ? 0 : Math.sin(time * 0.24) * 2.5;
+  const shadowSource = {
+    x: corona.x + sourceDrift,
+    y: corona.y + (prefersReducedMotion() ? 0 : Math.cos(time * 0.31) * 0.8),
+    radius: corona.radius + (prefersReducedMotion() ? 0 : Math.sin(time * 0.72) * 1.5),
+  };
+  const shadowColumn = STONE_COLUMN_DEFINITIONS.find(
+    (column) => column.id === "east-shadow-pillar",
+  );
+  const shadow = projectShadowToHorizontalSurface(
+    shadowSource,
+    { ...shadowColumn, x: shadowColumn.x + wallOffset },
+    platforms[0].y,
+  );
+
+  const directionsChanged = periscopes.some((periscope, index) => {
+    const previous = previousDirections[index];
+    return (
+      periscope.illuminated !== previous.illuminated ||
+      Math.abs(periscope.lightInputDirection.x - previous.input.x) > 0.001 ||
+      Math.abs(periscope.lightInputDirection.y - previous.input.y) > 0.001 ||
+      Math.abs(periscope.lightOutputDirection.x - previous.output.x) > 0.001 ||
+      Math.abs(periscope.lightOutputDirection.y - previous.output.y) > 0.001
+    );
+  });
+  if (directionsChanged && selectedPeriscope) {
+    updatePeriscopeControls();
+  }
+
+  return {
+    sources: [apertureSource, { id: corona.id, name: corona.name, ...shadowSource }],
+    segments,
+    reflections,
+    impact,
+    shadow,
+  };
+}
+
+function getRaySegmentIntersection(origin, direction, start, end) {
+  const segment = { x: end.x - start.x, y: end.y - start.y };
+  const offset = { x: start.x - origin.x, y: start.y - origin.y };
+  const denominator = direction.x * segment.y - direction.y * segment.x;
+  if (Math.abs(denominator) < 0.000001) {
+    return null;
+  }
+
+  const distance =
+    (offset.x * segment.y - offset.y * segment.x) / denominator;
+  const segmentProgress =
+    (offset.x * direction.y - offset.y * direction.x) / denominator;
+  if (distance <= LIGHT_RAY_EPSILON || segmentProgress < 0 || segmentProgress > 1) {
+    return null;
+  }
+  return {
+    distance,
+    point: {
+      x: origin.x + direction.x * distance,
+      y: origin.y + direction.y * distance,
+    },
+  };
+}
+
+function getRayRectangleDistance(origin, direction, rectangle) {
+  let near = -Infinity;
+  let far = Infinity;
+  const axes = [
+    { origin: origin.x, direction: direction.x, min: rectangle.x, max: rectangle.x + rectangle.width },
+    { origin: origin.y, direction: direction.y, min: rectangle.y, max: rectangle.y + rectangle.height },
+  ];
+
+  for (const axis of axes) {
+    if (Math.abs(axis.direction) < 0.000001) {
+      if (axis.origin < axis.min || axis.origin > axis.max) {
+        return null;
+      }
+      continue;
+    }
+    const first = (axis.min - axis.origin) / axis.direction;
+    const second = (axis.max - axis.origin) / axis.direction;
+    near = Math.max(near, Math.min(first, second));
+    far = Math.min(far, Math.max(first, second));
+    if (near > far) {
+      return null;
+    }
+  }
+
+  const distance = near > LIGHT_RAY_EPSILON ? near : far;
+  return distance > LIGHT_RAY_EPSILON ? distance : null;
+}
+
+function getRayBoundaryDistance(origin, direction) {
+  const distances = [];
+  if (direction.x > 0.000001) {
+    distances.push((WIDTH - origin.x) / direction.x);
+  } else if (direction.x < -0.000001) {
+    distances.push(-origin.x / direction.x);
+  }
+  if (direction.y > 0.000001) {
+    distances.push((HEIGHT - origin.y) / direction.y);
+  } else if (direction.y < -0.000001) {
+    distances.push(-origin.y / direction.y);
+  }
+  return Math.min(...distances.filter((distance) => distance > LIGHT_RAY_EPSILON));
+}
+
+function projectShadowToHorizontalSurface(source, occluder, receiverY) {
+  const corners = [
+    { x: occluder.x, y: occluder.y },
+    { x: occluder.x + occluder.width, y: occluder.y },
+    { x: occluder.x, y: occluder.y + occluder.height },
+    { x: occluder.x + occluder.width, y: occluder.y + occluder.height },
+  ];
+  const sourceSamples = [
+    { x: source.x - source.radius, y: source.y },
+    { x: source.x, y: source.y },
+    { x: source.x + source.radius, y: source.y },
+  ];
+  const intervals = sourceSamples.map((sample) => {
+    const projected = corners
+      .filter((corner) => corner.y > sample.y && corner.y < receiverY)
+      .map((corner) => {
+        const scale = (receiverY - sample.y) / (corner.y - sample.y);
+        return sample.x + (corner.x - sample.x) * scale;
+      });
+    return {
+      left: Math.min(...projected),
+      right: Math.max(...projected),
+    };
+  });
+  const penumbra = {
+    left: Math.min(...intervals.map((interval) => interval.left)),
+    right: Math.max(...intervals.map((interval) => interval.right)),
+  };
+  const umbra = {
+    left: Math.max(...intervals.map((interval) => interval.left)),
+    right: Math.min(...intervals.map((interval) => interval.right)),
+  };
+  return {
+    penumbra,
+    umbra: umbra.left < umbra.right ? umbra : null,
+    receiverY,
+    casterId: occluder.id,
+  };
+}
+
+function drawLightBeams(simulation, time) {
+  const pulse = prefersReducedMotion() ? 0 : (Math.sin(time * 2.4) + 1) * 0.5;
+  const aperture = simulation.sources.find((source) => source.id === "sun-aperture");
+  if (aperture) {
+    const glow = context.createRadialGradient(
+      aperture.x,
+      aperture.y,
+      1,
+      aperture.x,
+      aperture.y,
+      28 + pulse * 3,
+    );
+    glow.addColorStop(0, "rgba(255, 228, 177, 0.86)");
+    glow.addColorStop(0.18, "rgba(255, 198, 129, 0.4)");
+    glow.addColorStop(1, "rgba(255, 178, 111, 0)");
+    context.save();
+    context.globalCompositeOperation = "screen";
+    context.fillStyle = glow;
+    context.fillRect(aperture.x - 30, aperture.y - 30, 60, 60);
+    context.strokeStyle = "rgba(255, 222, 171, 0.8)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(aperture.x, aperture.y, 4 + pulse, 0, Math.PI * 2);
+    context.stroke();
+    context.restore();
+  }
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+  context.lineCap = "round";
+  for (const segment of simulation.segments) {
+    const beam = context.createLinearGradient(
+      segment.from.x,
+      segment.from.y,
+      segment.to.x,
+      segment.to.y,
+    );
+    beam.addColorStop(0, "rgba(255, 203, 136, 0.14)");
+    beam.addColorStop(0.5, "rgba(255, 224, 172, 0.44)");
+    beam.addColorStop(1, "rgba(255, 247, 215, 0.68)");
+
+    context.globalAlpha = 0.82 + pulse * 0.18;
+    context.strokeStyle = "rgba(255, 183, 109, 0.16)";
+    context.shadowColor = "rgba(255, 190, 117, 0.88)";
+    context.shadowBlur = 20 + pulse * 7;
+    context.lineWidth = 15 + pulse * 2;
+    context.beginPath();
+    context.moveTo(segment.from.x, segment.from.y);
+    context.lineTo(segment.to.x, segment.to.y);
+    context.stroke();
+
+    context.shadowBlur = 10;
+    context.strokeStyle = beam;
+    context.lineWidth = 5;
+    context.stroke();
+
+    context.shadowBlur = 2;
+    context.strokeStyle = "rgba(255, 247, 218, 0.86)";
+    context.lineWidth = 1.25;
+    context.stroke();
+  }
+
+  if (simulation.impact) {
+    const { x, y } = simulation.impact.point;
+    const impactGlow = context.createRadialGradient(x, y, 1, x, y, 22 + pulse * 4);
+    impactGlow.addColorStop(0, "rgba(255, 246, 209, 0.78)");
+    impactGlow.addColorStop(0.22, "rgba(255, 194, 117, 0.38)");
+    impactGlow.addColorStop(1, "rgba(255, 177, 110, 0)");
+    context.fillStyle = impactGlow;
+    context.fillRect(x - 26, y - 26, 52, 52);
+  }
+  context.restore();
+}
+
+function drawUmbraPenumbra(shadow, time) {
+  if (!shadow || shadow.penumbra.left >= shadow.penumbra.right) {
+    return;
+  }
+  const { penumbra, umbra, receiverY } = shadow;
+  const animatedAlpha = prefersReducedMotion()
+    ? 0.44
+    : 0.38 + (Math.sin(time * 0.8) + 1) * 0.035;
+  const gradient = context.createLinearGradient(
+    penumbra.left,
+    0,
+    penumbra.right,
+    0,
+  );
+  if (umbra) {
+    const leftCore = (umbra.left - penumbra.left) / (penumbra.right - penumbra.left);
+    const rightCore = (umbra.right - penumbra.left) / (penumbra.right - penumbra.left);
+    gradient.addColorStop(0, "rgba(9, 15, 29, 0.02)");
+    gradient.addColorStop(Math.max(0, leftCore - 0.001), `rgba(10, 15, 28, ${animatedAlpha * 0.32})`);
+    gradient.addColorStop(leftCore, `rgba(8, 12, 24, ${animatedAlpha})`);
+    gradient.addColorStop(rightCore, `rgba(8, 12, 24, ${animatedAlpha})`);
+    gradient.addColorStop(Math.min(1, rightCore + 0.001), `rgba(10, 15, 28, ${animatedAlpha * 0.32})`);
+    gradient.addColorStop(1, "rgba(9, 15, 29, 0.02)");
+  } else {
+    gradient.addColorStop(0, "rgba(9, 15, 29, 0.02)");
+    gradient.addColorStop(0.5, `rgba(10, 15, 28, ${animatedAlpha * 0.5})`);
+    gradient.addColorStop(1, "rgba(9, 15, 29, 0.02)");
+  }
+
+  context.save();
+  context.globalCompositeOperation = "multiply";
+  context.fillStyle = gradient;
+  context.beginPath();
+  context.moveTo(penumbra.left, receiverY);
+  context.lineTo(penumbra.right, receiverY);
+  context.lineTo(penumbra.right - 5, receiverY + 18);
+  context.lineTo(penumbra.left + 5, receiverY + 18);
+  context.closePath();
+  context.fill();
+
+  context.globalCompositeOperation = "screen";
+  context.strokeStyle = "rgba(137, 190, 223, 0.36)";
+  context.lineWidth = 1;
+  for (const edge of [penumbra.left, penumbra.right]) {
+    context.beginPath();
+    context.moveTo(edge, receiverY + 1);
+    context.lineTo(edge, receiverY + 12);
+    context.stroke();
+  }
+  if (umbra) {
+    context.strokeStyle = "rgba(239, 191, 139, 0.52)";
+    for (const edge of [umbra.left, umbra.right]) {
+      context.beginPath();
+      context.moveTo(edge, receiverY + 2);
+      context.lineTo(edge, receiverY + 15);
+      context.stroke();
+    }
+    context.font = "6px sans-serif";
+    context.textAlign = "center";
+    context.fillStyle = "rgba(247, 214, 175, 0.76)";
+    context.fillText("UMBRA", (umbra.left + umbra.right) * 0.5, receiverY + 12);
+    context.fillStyle = "rgba(182, 211, 231, 0.72)";
+    context.fillText("PENUMBRA", (penumbra.left + umbra.left) * 0.5, receiverY + 12);
+  }
+  context.restore();
 }
 
 function getPlayerPose(animation, animationTime, previewLift) {
@@ -1513,6 +2011,8 @@ function updatePeriscopeControls() {
   if (status) {
     if (!selectedPeriscope) {
       status.textContent = "Select a telescope to see its rotation";
+    } else if (!selectedPeriscope.illuminated) {
+      status.textContent = `${selectedPeriscope.name} selected · No light reaches this mirror`;
     } else {
       const direction = selectedPeriscope.lightOutputDirection;
       const degrees =
@@ -1521,7 +2021,6 @@ function updatePeriscopeControls() {
         `${selectedPeriscope.name} selected · Light exits at ${Math.round(degrees)}°`;
     }
   }
-
 }
 
 function updatePeriscopes(deltaSeconds) {
@@ -1903,10 +2402,9 @@ function drawBalconiesAndWalls(offset) {
   context.fillRect(548, 287, 153, 2);
   context.fillRect(688, 253, 299, 2);
 
-  drawStoneColumn(177, 272, 23, 112);
-  drawStoneColumn(527, 283, 25, 102);
-  drawStoneColumn(681, 248, 24, 137);
-  drawStoneColumn(965, 248, 24, 137);
+  for (const column of STONE_COLUMN_DEFINITIONS) {
+    drawStoneColumn(column.x, column.y, column.width, column.height);
+  }
 
   context.restore();
 }
@@ -1987,7 +2485,8 @@ function drawArmillarySphere(x, y, radius) {
 
 function drawEnvironmentTelescope(periscope, parallaxOffset = 0) {
   const { x, y } = periscope.getPosition();
-  const { scale, angle, selected } = periscope;
+  const scale = periscope.getScale();
+  const { angle, selected } = periscope;
   context.save();
   context.translate(x + parallaxOffset, y);
   context.scale(scale, scale);
@@ -2038,6 +2537,15 @@ function drawEnvironmentTelescope(periscope, parallaxOffset = 0) {
   context.lineWidth = 2;
   context.stroke();
 
+  context.strokeStyle = selected
+    ? "rgba(192, 230, 238, 0.95)"
+    : "rgba(143, 180, 193, 0.72)";
+  context.lineWidth = selected ? 4 : 2.5;
+  context.beginPath();
+  context.moveTo(50 - Math.SQRT1_2 * PERISCOPE_MIRROR_HALF_LENGTH, -Math.SQRT1_2 * PERISCOPE_MIRROR_HALF_LENGTH);
+  context.lineTo(50 + Math.SQRT1_2 * PERISCOPE_MIRROR_HALF_LENGTH, Math.SQRT1_2 * PERISCOPE_MIRROR_HALF_LENGTH);
+  context.stroke();
+
   if (selected) {
     context.save();
     const feedbackPulse = Math.min(1, periscope.rotationFeedbackSeconds / 0.18);
@@ -2048,13 +2556,6 @@ function drawEnvironmentTelescope(periscope, parallaxOffset = 0) {
     context.setLineDash([5, 4]);
     context.strokeRect(-69, -18, 128, 36);
     context.setLineDash([]);
-    context.strokeStyle = "rgba(192, 230, 238, 0.95)";
-    context.shadowColor = "rgba(192, 230, 238, 0.8)";
-    context.lineWidth = 4;
-    context.beginPath();
-    context.moveTo(44, -6);
-    context.lineTo(56, 6);
-    context.stroke();
     context.fillStyle = "#f4d2a4";
     context.beginPath();
     context.arc(0, 0, 5 + feedbackPulse * 2, 0, Math.PI * 2);
@@ -2525,6 +3026,7 @@ window.eclipseGame = Object.freeze({
             name: item.name,
             angle: item.angle,
             selected: item.selected,
+            illuminated: item.illuminated,
             rotationLimits: item.rotationLimits,
             lightInputDirection: item.lightInputDirection,
             lightOutputDirection: item.lightOutputDirection,
@@ -2535,6 +3037,62 @@ window.eclipseGame = Object.freeze({
       );
     },
   }),
+  get light() {
+    const snapshotPoint = (point) =>
+      point ? Object.freeze({ x: point.x, y: point.y }) : null;
+    return Object.freeze({
+      sources: Object.freeze(
+        lightSimulation.sources.map((source) =>
+          Object.freeze({
+            id: source.id,
+            name: source.name,
+            x: source.x,
+            y: source.y,
+            radius: source.radius,
+            direction: source.direction
+              ? Object.freeze({ ...source.direction })
+              : null,
+          }),
+        ),
+      ),
+      segments: Object.freeze(
+        lightSimulation.segments.map((segment) =>
+          Object.freeze({
+            from: snapshotPoint(segment.from),
+            to: snapshotPoint(segment.to),
+            kind: segment.kind,
+            targetId: segment.targetId,
+          }),
+        ),
+      ),
+      reflections: Object.freeze(
+        lightSimulation.reflections.map((reflection) =>
+          Object.freeze({
+            periscopeId: reflection.periscopeId,
+            point: snapshotPoint(reflection.point),
+            incoming: Object.freeze({ ...reflection.incoming }),
+            outgoing: Object.freeze({ ...reflection.outgoing }),
+          }),
+        ),
+      ),
+      impact: lightSimulation.impact
+        ? Object.freeze({
+            point: snapshotPoint(lightSimulation.impact.point),
+            targetId: lightSimulation.impact.targetId,
+          })
+        : null,
+      shadow: lightSimulation.shadow
+        ? Object.freeze({
+            penumbra: Object.freeze({ ...lightSimulation.shadow.penumbra }),
+            umbra: lightSimulation.shadow.umbra
+              ? Object.freeze({ ...lightSimulation.shadow.umbra })
+              : null,
+            receiverY: lightSimulation.shadow.receiverY,
+            casterId: lightSimulation.shadow.casterId,
+          })
+        : null,
+    });
+  },
   get platforms() {
     return Object.freeze(
       platforms.map((platform) =>
