@@ -422,6 +422,35 @@ h1 span {
   line-height: 1.35;
 }
 
+.route-readout {
+  display: grid;
+  gap: 3px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(222 197 169 / 16%);
+}
+
+.route-readout > span {
+  color: #91a6ad;
+  font-family: var(--mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.08em;
+}
+
+#route-status {
+  color: #c5d5d2;
+  font-size: 0.61rem;
+  line-height: 1.35;
+}
+
+#route-status[data-route-state="safe"],
+#route-status[data-route-state="ready"] {
+  color: #a4f3d4;
+}
+
+#route-status[data-route-state="danger"] {
+  color: #ffad91;
+}
+
 .gameplay-control-note {
   margin: 6px 0 0;
   color: #9fa5b1;
@@ -982,6 +1011,10 @@ kbd {
 
   .gameplay-control-note {
     font-size: 0.56rem;
+  }
+
+  #route-status {
+    font-size: 0.58rem;
   }
 
   .animation-preview {

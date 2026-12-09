@@ -67,10 +67,10 @@ buffer to the displayed game area while preserving the scene aspect ratio.
 `window.eclipseGame.state` reports the current state. The available states are
 `MENU`, `LEVEL_SELECT`, `LEVEL_INTRO`, `PLAYING`, `PAUSED`, `WON`, and
 `GAME_OVER`. `window.eclipseGame.transitionTo(state)` validates transitions
-and returns `false` for invalid ones. WON and GAME_OVER screens are prepared
-for future gameplay systems; no completion or failure mechanics are added here.
-The level intro's **Enter Observatory** action opens the engine-only PLAYING
-view. Pause or Escape suspends it; Resume or Escape continues.
+and returns `false` for invalid ones. Reaching the lit level exit transitions
+to WON; GAME_OVER remains prepared for future gameplay systems. The level
+intro's **Enter Observatory** action opens the PLAYING view. Pause or Escape
+suspends it; Resume or Escape continues.
 
 ## Phase 5 player animation
 
@@ -133,3 +133,14 @@ source-driven shadow boundaries move smoothly. `window.eclipseGame.light`
 exposes read-only ray segments, mirror hits, impact, and shadow bounds for
 inspection. On narrow screens, the two instruments reposition and scale down
 to keep their connected beam path visible.
+
+## Phase 10 safe corridors
+
+Only a traced ray that lands on the top of an active, collidable platform
+creates a safe corridor; decorative light and side impacts do not count.
+Illuminated corridors are marked green, while geometrically projected penumbra
+and umbra regions on platforms are marked red. Entering a shadow displays a
+warning. Rotate either periscope to align a corridor with the narrow-perch
+exit, then reach its marked strip to finish the level. The read-only
+`window.eclipseGame.light` snapshot exposes `corridors`, `dangerZones`, and
+`exitReady` for inspection.

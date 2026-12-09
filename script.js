@@ -82,6 +82,13 @@ const PLAYER_ANIMATION_LABELS = Object.freeze({
   [PLAYER_ANIMATIONS.LAND]: "Land",
 });
 const PLAYER_HITBOX = Object.freeze({ width: 26, height: 70 });
+const SAFE_CORRIDOR_MAX_HALF_WIDTH = 52;
+const SAFE_CORRIDOR_EDGE_MARGIN = 2;
+const LEVEL_EXIT = Object.freeze({
+  platformId: "narrow-perch",
+  x: 641,
+  radius: 16,
+});
 const PLAYER_TRANSITION_SECONDS = 0.12;
 const PLAYER_ANIMATION_DURATIONS = Object.freeze({
   [PLAYER_ANIMATIONS.JUMP]: 0.42,
@@ -192,7 +199,7 @@ const PERISCOPE_DEFINITIONS = Object.freeze([
     name: "East Gallery",
     x: 495,
     y: 252,
-    mobilePosition: Object.freeze({ x: 620, y: 226 }),
+    mobilePosition: Object.freeze({ x: 620, y: 215.5 }),
     mobileScale: 0.4,
     scale: 0.72,
     angle: -0.52,
@@ -516,6 +523,8 @@ const playerCharacter = {
   transitionTime: PLAYER_TRANSITION_SECONDS,
   transitionFromPose: null,
   showHitbox: false,
+  dangerSeverity: null,
+  dangerWarningCooldown: 0,
   input: {
     left: new Set(),
     right: new Set(),
@@ -530,6 +539,8 @@ let lightSimulation = {
   sources: [],
   segments: [],
   reflections: [],
+  corridors: [],
+  dangerZones: [],
   impact: null,
   shadow: null,
 };
@@ -836,6 +847,7 @@ function drawEnvironmentScene(timeMilliseconds) {
   prepareCanvas();
   const time = prefersReducedMotion() ? 0 : timeMilliseconds / 1000;
   lightSimulation = traceLightSimulation(time, parallaxPosition.x);
+  updateRouteReadout();
 
   const sky = context.createLinearGradient(0, 0, 0, HEIGHT);
   sky.addColorStop(0, "#080f1d");
@@ -856,7 +868,11 @@ function drawEnvironmentScene(timeMilliseconds) {
   drawAstronomicalInstruments(parallaxPosition.x * 0.76);
   drawStonePlatforms(parallaxPosition.x);
   drawUmbraPenumbra(lightSimulation.shadow, time);
+  drawDangerZones(lightSimulation.dangerZones, time);
+  drawSafeCorridors(lightSimulation.corridors, time);
+  drawLevelExit(lightSimulation.corridors, time);
   drawPlayerCharacter();
+  drawPlayerDangerFeedback(time);
   drawDustAndLight(time, parallaxPosition);
   drawEnvironmentVignette();
 }
@@ -864,7 +880,6 @@ function drawEnvironmentScene(timeMilliseconds) {
 function traceLightSimulation(time, parallaxOffset) {
   const wallOffset = parallaxOffset * 0.52;
   const instrumentOffset = parallaxOffset * 0.76;
-  const platformOffset = parallaxOffset * 0.82;
   const aperture = LIGHT_SOURCES.find((source) => source.id === "sun-aperture");
   const apertureSource = {
     id: aperture.id,
@@ -898,7 +913,7 @@ function traceLightSimulation(time, parallaxOffset) {
         const bounds = getPlatformBounds(platform);
         return {
           id: platform.id,
-          x: bounds.left + platformOffset,
+          x: bounds.left,
           y: bounds.top,
           width: bounds.right - bounds.left,
           height: bounds.bottom - bounds.top,
@@ -998,11 +1013,17 @@ function traceLightSimulation(time, parallaxOffset) {
   const shadowColumn = STONE_COLUMN_DEFINITIONS.find(
     (column) => column.id === "east-shadow-pillar",
   );
+  const shadowOccluder = {
+    ...shadowColumn,
+    x: shadowColumn.x + wallOffset,
+  };
   const shadow = projectShadowToHorizontalSurface(
     shadowSource,
-    { ...shadowColumn, x: shadowColumn.x + wallOffset },
+    shadowOccluder,
     platforms[0].y,
   );
+  const corridors = findSafeCorridors(segments);
+  const dangerZones = findDangerZones(shadowSource, shadowOccluder);
 
   const directionsChanged = periscopes.some((periscope, index) => {
     const previous = previousDirections[index];
@@ -1022,6 +1043,8 @@ function traceLightSimulation(time, parallaxOffset) {
     sources: [apertureSource, { id: corona.id, name: corona.name, ...shadowSource }],
     segments,
     reflections,
+    corridors,
+    dangerZones,
     impact,
     shadow,
   };
@@ -1132,6 +1155,244 @@ function projectShadowToHorizontalSurface(source, occluder, receiverY) {
     receiverY,
     casterId: occluder.id,
   };
+}
+
+function findSafeCorridors(segments) {
+  const corridors = [];
+  for (const segment of segments) {
+    if (segment.kind !== "blocker" || !segment.targetId) {
+      continue;
+    }
+
+    const platform = platforms.find(
+      (item) => item.id === segment.targetId && isCollidablePlatform(item),
+    );
+    if (!platform) {
+      continue;
+    }
+
+    const bounds = getPlatformBounds(platform);
+    const rayIsLandingOnTop =
+      segment.to.y > segment.from.y &&
+      Math.abs(segment.to.y - bounds.top) < 1 &&
+      segment.to.x >= bounds.left &&
+      segment.to.x <= bounds.right;
+    if (!rayIsLandingOnTop) {
+      continue;
+    }
+
+    const halfWidth = Math.min(
+      SAFE_CORRIDOR_MAX_HALF_WIDTH,
+      (bounds.right - bounds.left - PLAYER_HITBOX.width) / 2 -
+        SAFE_CORRIDOR_EDGE_MARGIN,
+    );
+    if (halfWidth <= 0) {
+      continue;
+    }
+
+    const centerX = Math.max(
+      bounds.left + halfWidth,
+      Math.min(bounds.right - halfWidth, segment.to.x),
+    );
+    corridors.push({
+      platformId: platform.id,
+      type: platform.type,
+      left: centerX - halfWidth,
+      right: centerX + halfWidth,
+      y: bounds.top,
+      impact: { x: segment.to.x, y: segment.to.y },
+    });
+  }
+  return corridors;
+}
+
+function findDangerZones(source, occluder) {
+  const dangerZones = [];
+  for (const platform of platforms) {
+    if (!isCollidablePlatform(platform)) {
+      continue;
+    }
+
+    const bounds = getPlatformBounds(platform);
+    const shadow = projectShadowToHorizontalSurface(
+      source,
+      occluder,
+      bounds.top,
+    );
+    if (
+      !Number.isFinite(shadow.penumbra.left) ||
+      !Number.isFinite(shadow.penumbra.right)
+    ) {
+      continue;
+    }
+
+    const penumbra = {
+      left: Math.max(bounds.left, shadow.penumbra.left),
+      right: Math.min(bounds.right, shadow.penumbra.right),
+    };
+    if (penumbra.left >= penumbra.right) {
+      continue;
+    }
+
+    dangerZones.push({
+      platformId: platform.id,
+      type: "penumbra",
+      left: penumbra.left,
+      right: penumbra.right,
+      y: bounds.top,
+    });
+
+    if (shadow.umbra) {
+      const umbra = {
+        left: Math.max(penumbra.left, shadow.umbra.left),
+        right: Math.min(penumbra.right, shadow.umbra.right),
+      };
+      if (umbra.left < umbra.right) {
+        dangerZones.push({
+          platformId: platform.id,
+          type: "umbra",
+          left: umbra.left,
+          right: umbra.right,
+          y: bounds.top,
+        });
+      }
+    }
+  }
+  return dangerZones;
+}
+
+function getExitCorridor(corridors = lightSimulation.corridors) {
+  const playerHalfWidth = PLAYER_HITBOX.width / 2;
+  const exitX = getLevelExitX();
+  const exitLeft = exitX - LEVEL_EXIT.radius;
+  const exitRight = exitX + LEVEL_EXIT.radius;
+  return corridors.find(
+    (corridor) =>
+      corridor.platformId === LEVEL_EXIT.platformId &&
+      corridor.left + playerHalfWidth <= exitRight &&
+      corridor.right - playerHalfWidth >= exitLeft,
+  ) || null;
+}
+
+function getLevelExitX() {
+  const platform = platforms.find(
+    (item) => item.id === LEVEL_EXIT.platformId,
+  );
+  return platform
+    ? LEVEL_EXIT.x + getPlatformBounds(platform).left - platform.x
+    : LEVEL_EXIT.x;
+}
+
+function findPlayerDangerZone() {
+  if (!playerCharacter.grounded || !playerCharacter.supportPlatformId) {
+    return null;
+  }
+
+  const hitbox = getPlayerHitbox();
+  const hitboxRight = hitbox.x + hitbox.width;
+  const isInsideSafeCorridor = lightSimulation.corridors.some(
+    (corridor) =>
+      corridor.platformId === playerCharacter.supportPlatformId &&
+      hitbox.x >= corridor.left &&
+      hitboxRight <= corridor.right,
+  );
+  if (isInsideSafeCorridor) {
+    return null;
+  }
+
+  for (const severity of ["umbra", "penumbra"]) {
+    const zone = lightSimulation.dangerZones.find(
+      (item) =>
+        item.platformId === playerCharacter.supportPlatformId &&
+        item.type === severity &&
+        hitbox.x < item.right &&
+        hitboxRight > item.left,
+    );
+    if (zone) {
+      return zone;
+    }
+  }
+  return null;
+}
+
+function isPlayerAtExit() {
+  const exitX = getLevelExitX();
+  return (
+    playerCharacter.grounded &&
+    playerCharacter.supportPlatformId === LEVEL_EXIT.platformId &&
+    Math.abs(playerCharacter.x - exitX) <= LEVEL_EXIT.radius
+  );
+}
+
+function updateSafeRouteGameplay(deltaSeconds) {
+  playerCharacter.dangerWarningCooldown = Math.max(
+    0,
+    playerCharacter.dangerWarningCooldown - deltaSeconds,
+  );
+  const dangerZone = findPlayerDangerZone();
+  const nextSeverity = dangerZone ? dangerZone.type : null;
+  if (
+    nextSeverity &&
+    playerCharacter.dangerSeverity === null &&
+    playerCharacter.dangerWarningCooldown === 0
+  ) {
+    announce(
+      nextSeverity === "umbra"
+        ? "Umbra hazard. Move or jump out of the deep shadow."
+        : "Penumbra hazard. Find a marked safe corridor.",
+    );
+    playerCharacter.dangerWarningCooldown = 1.5;
+  }
+  playerCharacter.dangerSeverity = nextSeverity;
+
+  if (!isPlayerAtExit()) {
+    return;
+  }
+
+  const corridor = getExitCorridor();
+  const hitbox = getPlayerHitbox();
+  if (
+    corridor &&
+    hitbox.x >= corridor.left &&
+    hitbox.x + hitbox.width <= corridor.right &&
+    gameEngine.transitionTo(GameState.WON)
+  ) {
+    announce("Safe corridor reached. The observatory exit is open.");
+  }
+}
+
+function updateRouteReadout() {
+  const output = document.getElementById("route-status");
+  if (!(output instanceof HTMLOutputElement)) {
+    return;
+  }
+
+  const exitCorridor = getExitCorridor();
+  const atExit = isPlayerAtExit();
+  let state = "searching";
+  let message = "No safe corridor. Aim reflected light at a solid platform.";
+
+  if (playerCharacter.dangerSeverity) {
+    state = "danger";
+    message =
+      playerCharacter.dangerSeverity === "umbra"
+        ? "UMBRA · leave the deep shadow or reach the green strip."
+        : "PENUMBRA · shadow edge ahead; seek the green strip.";
+  } else if (exitCorridor) {
+    state = "ready";
+    message = "EXIT CORRIDOR READY · reach the green strip on the narrow perch.";
+  } else if (atExit) {
+    state = "danger";
+    message = "EXIT LOCKED · redirect the beam onto the narrow perch.";
+  } else if (lightSimulation.corridors.length > 0) {
+    state = "safe";
+    message = "SAFE CORRIDOR FOUND · illuminate the marked exit platform.";
+  }
+
+  if (output.textContent.trim() !== message) {
+    output.textContent = message;
+  }
+  output.dataset.routeState = state;
 }
 
 function drawLightBeams(simulation, time) {
@@ -1272,6 +1533,148 @@ function drawUmbraPenumbra(shadow, time) {
     context.fillStyle = "rgba(182, 211, 231, 0.72)";
     context.fillText("PENUMBRA", (penumbra.left + umbra.left) * 0.5, receiverY + 12);
   }
+  context.restore();
+}
+
+function drawDangerZones(dangerZones, time) {
+  const pulse = prefersReducedMotion() ? 0 : (Math.sin(time * 3) + 1) * 0.5;
+  for (const zone of dangerZones) {
+    const isUmbra = zone.type === "umbra";
+    context.save();
+    context.globalCompositeOperation = "screen";
+    context.fillStyle = isUmbra
+      ? `rgba(236, 83, 91, ${0.38 + pulse * 0.12})`
+      : `rgba(206, 120, 97, ${0.25 + pulse * 0.08})`;
+    context.fillRect(zone.left, zone.y - 3, zone.right - zone.left, 9);
+    context.strokeStyle = isUmbra
+      ? "rgba(255, 125, 125, 0.88)"
+      : "rgba(247, 177, 143, 0.72)";
+    context.lineWidth = 1;
+    context.setLineDash([3, 3]);
+    context.strokeRect(zone.left, zone.y - 3, zone.right - zone.left, 9);
+    context.setLineDash([]);
+    if (zone.right - zone.left > 36) {
+      context.font = "6px sans-serif";
+      context.textAlign = "center";
+      context.fillStyle = "rgba(255, 227, 207, 0.9)";
+      context.fillText(
+        isUmbra ? "UMBRA" : "SHADOW",
+        (zone.left + zone.right) / 2,
+        zone.y - 5,
+      );
+    }
+    context.restore();
+  }
+}
+
+function drawSafeCorridors(corridors, time) {
+  const pulse = prefersReducedMotion() ? 0 : (Math.sin(time * 2.6) + 1) * 0.5;
+  for (const corridor of corridors) {
+    const width = corridor.right - corridor.left;
+    context.save();
+    context.globalCompositeOperation = "screen";
+    context.fillStyle = `rgba(119, 234, 205, ${0.24 + pulse * 0.12})`;
+    context.fillRect(corridor.left, corridor.y - 5, width, 8);
+    context.strokeStyle = "rgba(169, 255, 222, 0.92)";
+    context.lineWidth = 1.5;
+    context.strokeRect(corridor.left, corridor.y - 5, width, 8);
+    context.fillStyle = "rgba(219, 255, 235, 0.9)";
+    for (let x = corridor.left + 7; x < corridor.right - 4; x += 14) {
+      context.beginPath();
+      context.moveTo(x, corridor.y - 3);
+      context.lineTo(x + 4, corridor.y - 1);
+      context.lineTo(x, corridor.y + 1);
+      context.closePath();
+      context.fill();
+    }
+    if (width > 72) {
+      context.font = "6px sans-serif";
+      context.textAlign = "center";
+      context.fillText(
+        "SAFE CORRIDOR",
+        (corridor.left + corridor.right) / 2,
+        corridor.y - 8,
+      );
+    }
+    context.restore();
+  }
+}
+
+function drawLevelExit(corridors, time) {
+  const platform = platforms.find(
+    (item) => item.id === LEVEL_EXIT.platformId,
+  );
+  if (!platform || !isCollidablePlatform(platform)) {
+    return;
+  }
+
+  const bounds = getPlatformBounds(platform);
+  const corridor = getExitCorridor(corridors);
+  const isReady = corridor !== null;
+  const exitX = getLevelExitX();
+  const pulse = prefersReducedMotion() ? 0 : (Math.sin(time * 2.2) + 1) * 0.5;
+  const centerY = bounds.top - 26;
+  const color = isReady ? "#a4f3d4" : "#c78b79";
+  context.save();
+  context.globalCompositeOperation = "screen";
+  const glow = context.createRadialGradient(
+    exitX,
+    centerY,
+    2,
+    exitX,
+    centerY,
+    isReady ? 36 + pulse * 8 : 24,
+  );
+  glow.addColorStop(0, isReady ? "rgba(158, 255, 213, 0.56)" : "rgba(231, 138, 115, 0.28)");
+  glow.addColorStop(1, "rgba(120, 148, 157, 0)");
+  context.fillStyle = glow;
+  context.fillRect(exitX - 42, centerY - 40, 84, 56);
+  context.strokeStyle = color;
+  context.lineWidth = isReady ? 2 : 1.5;
+  context.beginPath();
+  context.arc(exitX, centerY, LEVEL_EXIT.radius, Math.PI, 0);
+  context.lineTo(exitX + LEVEL_EXIT.radius, bounds.top);
+  context.lineTo(exitX - LEVEL_EXIT.radius, bounds.top);
+  context.closePath();
+  context.stroke();
+  context.font = "7px sans-serif";
+  context.textAlign = "center";
+  context.fillStyle = color;
+  context.fillText(isReady ? "EXIT OPEN" : "EXIT LOCKED", exitX, centerY - 23);
+  context.restore();
+}
+
+function drawPlayerDangerFeedback(time) {
+  if (!playerCharacter.dangerSeverity) {
+    return;
+  }
+
+  const centerY = playerCharacter.groundY - PLAYER_HITBOX.height / 2;
+  const pulse = prefersReducedMotion() ? 0 : (Math.sin(time * 5) + 1) * 0.5;
+  context.save();
+  context.globalCompositeOperation = "screen";
+  context.strokeStyle =
+    playerCharacter.dangerSeverity === "umbra"
+      ? `rgba(255, 89, 97, ${0.72 + pulse * 0.22})`
+      : `rgba(255, 177, 130, ${0.64 + pulse * 0.2})`;
+  context.lineWidth = 2;
+  context.beginPath();
+  context.arc(
+    playerCharacter.x,
+    centerY,
+    21 + pulse * 3,
+    -Math.PI * 0.82,
+    Math.PI * 0.82,
+  );
+  context.stroke();
+  context.font = "bold 8px sans-serif";
+  context.textAlign = "center";
+  context.fillStyle = "#ffe4d2";
+  context.fillText(
+    playerCharacter.dangerSeverity === "umbra" ? "UMBRA!" : "SHADOW!",
+    playerCharacter.x,
+    centerY - 28,
+  );
   context.restore();
 }
 
@@ -1873,6 +2276,7 @@ function updatePlayerMovement(deltaSeconds) {
   }
 
   updatePeriscopes(deltaSeconds);
+  updateSafeRouteGameplay(deltaSeconds);
 }
 
 function setPlayerInput(inputName, source, pressed) {
@@ -1947,6 +2351,8 @@ function resetPlayerCharacter() {
   playerCharacter.transitionTime = PLAYER_TRANSITION_SECONDS;
   playerCharacter.transitionFromPose = null;
   playerCharacter.showHitbox = false;
+  playerCharacter.dangerSeverity = null;
+  playerCharacter.dangerWarningCooldown = 0;
   const support = findPlayerSupport();
   playerCharacter.supportPlatformId = support ? support.id : null;
   periscopes.forEach((periscope) => periscope.reset());
@@ -2978,6 +3384,9 @@ window.eclipseGame = Object.freeze({
     get falling() {
       return !playerCharacter.grounded && playerCharacter.velocityY > 0;
     },
+    get dangerSeverity() {
+      return playerCharacter.dangerSeverity;
+    },
     get velocity() {
       return Object.freeze({
         x: playerCharacter.velocityX,
@@ -3075,6 +3484,30 @@ window.eclipseGame = Object.freeze({
           }),
         ),
       ),
+      corridors: Object.freeze(
+        lightSimulation.corridors.map((corridor) =>
+          Object.freeze({
+            platformId: corridor.platformId,
+            type: corridor.type,
+            left: corridor.left,
+            right: corridor.right,
+            y: corridor.y,
+            impact: snapshotPoint(corridor.impact),
+          }),
+        ),
+      ),
+      dangerZones: Object.freeze(
+        lightSimulation.dangerZones.map((zone) =>
+          Object.freeze({
+            platformId: zone.platformId,
+            type: zone.type,
+            left: zone.left,
+            right: zone.right,
+            y: zone.y,
+          }),
+        ),
+      ),
+      exitReady: getExitCorridor() !== null,
       impact: lightSimulation.impact
         ? Object.freeze({
             point: snapshotPoint(lightSimulation.impact.point),
