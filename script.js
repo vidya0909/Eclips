@@ -103,6 +103,7 @@ const PLAYER_PHYSICS = Object.freeze({
   jumpVelocity: -540,
   maxFallSpeed: 760,
 });
+const UNSTABLE_PLATFORM_COLLAPSE_SECONDS = 2;
 const PLATFORM_DEFINITIONS = Object.freeze([
   Object.freeze({ id: "observatory-floor", type: "stone", x: 0, y: 442, width: WIDTH, height: 98, collidable: true }),
   Object.freeze({ id: "west-landing", type: "stone", x: -35, y: 437, width: 264, height: 61, collidable: true }),
@@ -127,7 +128,7 @@ const PLATFORM_DEFINITIONS = Object.freeze([
     width: 90,
     height: 22,
     collidable: true,
-    collapseDelaySeconds: 2,
+    collapseDelaySeconds: UNSTABLE_PLATFORM_COLLAPSE_SECONDS,
   }),
   Object.freeze({ id: "narrow-perch", type: "narrow", x: 620, y: 266, width: 62, height: 18, collidable: true }),
   Object.freeze({ id: "decorative-shelf", type: "decorative", x: 180, y: 296, width: 108, height: 18, collidable: false }),
@@ -145,6 +146,9 @@ function createPlatformState(definition) {
     deltaY: 0,
     elapsed: 0,
     active: true,
+    collapseTriggered: false,
+    collapseTimeRemaining: null,
+    collapseElapsed: 0,
   };
 }
 
@@ -1991,6 +1995,7 @@ function overlapsVertically(top, bottom, bounds) {
 }
 
 function updatePlatforms(deltaSeconds) {
+  updateUnstablePlatformTimers(deltaSeconds);
   const currentOffset = getPlatformOffset();
   for (const platform of platforms) {
     platform.previousX = platform.x;
@@ -2028,6 +2033,51 @@ function resetPlatforms() {
     platform.deltaY = 0;
     platform.elapsed = 0;
     platform.active = true;
+    platform.collapseTriggered = false;
+    platform.collapseTimeRemaining = null;
+    platform.collapseElapsed = 0;
+  }
+}
+
+function startUnstablePlatformCountdown(platform) {
+  if (
+    platform.type !== "unstable" ||
+    !platform.active ||
+    platform.collapseTriggered
+  ) {
+    return false;
+  }
+
+  platform.collapseTriggered = true;
+  platform.collapseTimeRemaining = platform.collapseDelaySeconds;
+  platform.collapseElapsed = 0;
+  announce("The fractured bridge is crumbling. Move quickly!");
+  return true;
+}
+
+function updateUnstablePlatformTimers(deltaSeconds) {
+  for (const platform of platforms) {
+    if (platform.type !== "unstable") {
+      continue;
+    }
+
+    if (!platform.active) {
+      platform.collapseElapsed += deltaSeconds;
+      continue;
+    }
+    if (!platform.collapseTriggered) {
+      continue;
+    }
+
+    platform.collapseTimeRemaining = Math.max(
+      0,
+      platform.collapseTimeRemaining - deltaSeconds,
+    );
+    if (platform.collapseTimeRemaining === 0) {
+      platform.active = false;
+      platform.collapseElapsed = 0;
+      announce("The fractured bridge collapsed!");
+    }
   }
 }
 
@@ -2164,6 +2214,7 @@ function updatePlayerMovement(deltaSeconds) {
   if (support && isCollidablePlatform(support)) {
     playerCharacter.x += support.deltaX;
     playerCharacter.groundY += support.deltaY;
+    startUnstablePlatformCountdown(support);
   } else if (playerCharacter.grounded) {
     support = findPlayerSupport();
     if (!support) {
@@ -2218,6 +2269,7 @@ function updatePlayerMovement(deltaSeconds) {
     if (support) {
       playerCharacter.supportPlatformId = support.id;
       playerCharacter.groundY = getPlatformBounds(support).top;
+      startUnstablePlatformCountdown(support);
     } else {
       playerCharacter.grounded = false;
       playerCharacter.supportPlatformId = null;
@@ -2264,6 +2316,7 @@ function updatePlayerMovement(deltaSeconds) {
       playerCharacter.velocityY = 0;
       playerCharacter.grounded = true;
       playerCharacter.supportPlatformId = collision.platform.id;
+      startUnstablePlatformCountdown(collision.platform);
       setPlayerAnimation(PLAYER_ANIMATIONS.LAND, false);
     } else if (collision && collision.type === "ceiling") {
       playerCharacter.groundY = collision.bounds.bottom + PLAYER_HITBOX.height;
@@ -3047,13 +3100,102 @@ function drawStonePlatforms(offset) {
   context.save();
   context.translate(offset * 0.82, 0);
   for (const platform of platforms) {
+    if (!platform.active) {
+      if (platform.type === "unstable") {
+        drawCollapsedPlatform(platform);
+      }
+      continue;
+    }
+
+    const collapseProgress = platform.collapseTriggered
+      ? 1 - platform.collapseTimeRemaining / platform.collapseDelaySeconds
+      : 0;
+    const shake =
+      platform.collapseTriggered && !prefersReducedMotion()
+        ? Math.sin(
+            (platform.collapseDelaySeconds - platform.collapseTimeRemaining) *
+              (24 + collapseProgress * 38),
+          ) *
+          (0.4 + collapseProgress * 2.4)
+        : 0;
+    const drawX = platform.x + shake;
+    const drawY = platform.y + (platform.collapseTriggered ? Math.abs(shake) * 0.28 : 0);
     drawStonePlatform(
-      platform.x,
-      platform.y,
+      drawX,
+      drawY,
       platform.width,
       platform.height,
       platform.type,
     );
+    if (platform.type === "unstable" && platform.collapseTriggered) {
+      drawUnstablePlatformWarning(platform, drawX, drawY, collapseProgress);
+    }
+  }
+  context.restore();
+}
+
+function drawUnstablePlatformWarning(platform, x, y, progress) {
+  const remaining = Math.max(0, platform.collapseTimeRemaining);
+  context.save();
+  context.strokeStyle = `rgba(37, 22, 27, ${0.72 + progress * 0.2})`;
+  context.lineWidth = 1.5 + progress;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(x + platform.width * 0.22, y + 5);
+  context.lineTo(x + platform.width * 0.32, y + 9);
+  context.lineTo(x + platform.width * 0.27, y + 14);
+  context.lineTo(x + platform.width * 0.42, y + 19);
+  context.moveTo(x + platform.width * 0.7, y + 4);
+  context.lineTo(x + platform.width * 0.62, y + 9);
+  context.lineTo(x + platform.width * 0.74, y + 13);
+  context.lineTo(x + platform.width * 0.66, y + 20);
+  if (progress > 0.45) {
+    context.moveTo(x + platform.width * 0.48, y + 3);
+    context.lineTo(x + platform.width * 0.54, y + 8);
+    context.lineTo(x + platform.width * 0.46, y + 13);
+    context.lineTo(x + platform.width * 0.55, y + 20);
+  }
+  context.stroke();
+
+  context.font = "bold 7px sans-serif";
+  context.textAlign = "center";
+  context.fillStyle = progress > 0.65 ? "#ffd0a5" : "#f0d7b4";
+  context.shadowColor = "rgba(35, 14, 14, 0.95)";
+  context.shadowBlur = 4;
+  context.fillText(
+    `CRUMBLING · ${remaining.toFixed(1)}s`,
+    x + platform.width / 2,
+    y - 5,
+  );
+  context.restore();
+}
+
+function drawCollapsedPlatform(platform) {
+  const fallDistance = Math.min(34, platform.collapseElapsed * 110);
+  const fade = Math.max(0, 0.68 - platform.collapseElapsed * 0.42);
+  if (fade === 0) {
+    return;
+  }
+
+  context.save();
+  context.globalAlpha = fade;
+  context.fillStyle = "#554a4b";
+  context.strokeStyle = "rgba(195, 156, 128, 0.62)";
+  context.lineWidth = 1;
+  for (const fragment of [
+    { x: 8, y: 1, width: 22, height: 8, rotation: -0.18 },
+    { x: 36, y: 4, width: 18, height: 7, rotation: 0.13 },
+    { x: 59, y: 0, width: 23, height: 8, rotation: 0.2 },
+  ]) {
+    context.save();
+    context.translate(
+      platform.x + fragment.x + fragment.width / 2,
+      platform.y + fallDistance + fragment.y,
+    );
+    context.rotate(fragment.rotation);
+    context.fillRect(-fragment.width / 2, -fragment.height / 2, fragment.width, fragment.height);
+    context.strokeRect(-fragment.width / 2, -fragment.height / 2, fragment.width, fragment.height);
+    context.restore();
   }
   context.restore();
 }
@@ -3542,6 +3684,9 @@ window.eclipseGame = Object.freeze({
             platform.collapseDelaySeconds === undefined
               ? null
               : platform.collapseDelaySeconds,
+          collapseTriggered: platform.collapseTriggered,
+          collapseTimeRemaining: platform.collapseTimeRemaining,
+          collapseElapsed: platform.collapseElapsed,
         }),
       ),
     );

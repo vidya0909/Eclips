@@ -108,10 +108,10 @@ and horizontal side collisions. Walking off an edge starts a fall; gaps between
 ledges remain open, with the observatory floor providing a lower landing.
 Grounded players are carried by moving platforms.
 
-The unstable bridge stores a two-second collapse delay for Phase 11; it remains
-solid in this phase. `window.eclipseGame.platforms` provides read-only platform
-snapshots, and `window.eclipseGame.player.supportPlatformId` reports the
-current supporting platform.
+The unstable fractured bridge has a configurable collapse delay.
+`window.eclipseGame.platforms` provides read-only platform snapshots, and
+`window.eclipseGame.player.supportPlatformId` reports the current supporting
+platform.
 
 ## Phase 8 periscope rotation
 
@@ -144,3 +144,13 @@ warning. Rotate either periscope to align a corridor with the narrow-perch
 exit, then reach its marked strip to finish the level. The read-only
 `window.eclipseGame.light` snapshot exposes `corridors`, `dangerZones`, and
 `exitReady` for inspection.
+
+## Phase 11 collapsing platforms
+
+The fractured bridge starts its configurable two-second game-time countdown
+when the player first lands on or stands on it. It cracks and shakes with a
+visible countdown, then collapses and loses collision. The player falls if
+still above the gap. Pause stops the countdown, and restarting the level
+restores the platform and clears its timer. Other platforms are unaffected.
+The read-only `window.eclipseGame.platforms` snapshots expose each platform's
+collapse delay, triggered state, remaining time, and time since collapse.
