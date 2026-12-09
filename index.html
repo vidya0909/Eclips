@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="G1488: Eclipse Periscope — explore an ancient observatory beneath an eclipsed sky."
+    />
+    <meta name="theme-color" content="#090d18" />
+    <title>Eclipse Periscope</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <main class="page">
+      <section class="game-shell" aria-label="Eclipse Periscope menu and observatory environment">
+        <canvas
+          id="game-canvas"
+          width="960"
+          height="540"
+          aria-label="A layered stone observatory, astronomical instruments, and solar eclipse"
+          role="img"
+        >
+          Your browser does not support HTML5 Canvas.
+        </canvas>
+        <div class="scene-shade" aria-hidden="true"></div>
+
+        <div class="game-ui">
+          <header class="topbar">
+            <button class="wordmark" type="button" data-action="main-menu" aria-label="Eclipse Periscope main menu">
+              <span class="wordmark-mark" aria-hidden="true">◉</span>
+              <span>G1488 <span class="wordmark-divider">/</span> FIELD NOTES</span>
+            </button>
+            <span class="topbar-caption"><span class="live-dot"></span> OBSERVATORY ONLINE</span>
+          </header>
+
+          <section class="screen screen-menu is-active" id="screen-menu" aria-labelledby="menu-title">
+            <div class="menu-copy">
+              <p class="eyebrow"><span class="eyebrow-line"></span> A JOURNEY BETWEEN WORLDS</p>
+              <h1 id="menu-title">ECLIPSE<br /><span>PERISCOPE</span></h1>
+              <p class="menu-description">When the sun disappears, the old observatory wakes.</p>
+
+              <nav class="main-menu" aria-label="Main menu">
+                <button class="menu-button menu-button-primary" type="button" data-action="start">
+                  <span class="button-index">01</span>
+                  <span>Start Game</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button class="menu-button" type="button" data-action="continue" disabled>
+                  <span class="button-index">02</span>
+                  <span>Continue Game</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button class="menu-button" type="button" data-action="level-select">
+                  <span class="button-index">03</span>
+                  <span>Level Selection</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button class="menu-button" type="button" data-action="how-to">
+                  <span class="button-index">04</span>
+                  <span>How to Play</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button class="menu-button" type="button" data-action="settings">
+                  <span class="button-index">05</span>
+                  <span>Settings</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+              </nav>
+              <p class="menu-footnote">A NEW EXPEDITION AWAITS</p>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-level" aria-labelledby="level-title" hidden>
+            <div class="screen-card level-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> OBSERVATORY ENVIRONMENT</p>
+              <p class="level-kicker" id="level-number">LEVEL 01 <span>/</span> FIRST LIGHT</p>
+              <h2 id="level-title">The First Watch</h2>
+              <p class="screen-description" id="level-description">
+                Your first route through the ancient observatory is ready.
+              </p>
+              <p class="phase-note">
+                Environment preview only. Platforming will be added in a later phase.
+              </p>
+              <div class="screen-actions">
+                <button class="action-button" type="button" data-action="level-select">Level Selection <span aria-hidden="true">→</span></button>
+                <button class="text-button" type="button" data-action="main-menu">Return to Main Menu</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-level-select" aria-labelledby="level-select-title" hidden>
+            <div class="screen-card wide-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> CHOOSE YOUR ROUTE</p>
+              <h2 id="level-select-title">Level Selection</h2>
+              <p class="screen-description">Select an unlocked expedition to continue.</p>
+              <div class="level-list" role="list">
+                <button class="level-option is-unlocked" type="button" data-level="1" role="listitem">
+                  <span class="level-option-number">01</span>
+                  <span class="level-option-copy">
+                    <strong>The First Watch</strong>
+                    <small>FIRST LIGHT <span>·</span> UNLOCKED</small>
+                  </span>
+                  <span class="level-option-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button class="level-option is-locked" type="button" disabled aria-label="Level 2, The Sunken Archive, locked">
+                  <span class="level-option-number">02</span>
+                  <span class="level-option-copy">
+                    <strong>The Sunken Archive</strong>
+                    <small>LOCKED</small>
+                  </span>
+                  <span class="lock-mark" aria-hidden="true">◆</span>
+                </button>
+                <button class="level-option is-locked" type="button" disabled aria-label="Level 3, The Meridian Gate, locked">
+                  <span class="level-option-number">03</span>
+                  <span class="level-option-copy">
+                    <strong>The Meridian Gate</strong>
+                    <small>LOCKED</small>
+                  </span>
+                  <span class="lock-mark" aria-hidden="true">◆</span>
+                </button>
+              </div>
+              <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-how-to" aria-labelledby="how-to-title" hidden>
+            <div class="screen-card wide-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> FIELD GUIDE</p>
+              <h2 id="how-to-title">How to Play</h2>
+              <p class="screen-description">The controls planned for your expedition.</p>
+              <div class="control-list">
+                <div class="control-row"><span class="key-group"><kbd>A</kbd><kbd>D</kbd><span>or</span><kbd>←</kbd><kbd>→</kbd></span><span>Move</span></div>
+                <div class="control-row"><span class="key-group"><kbd>SPACE</kbd></span><span>Jump</span></div>
+                <div class="control-row"><span class="key-group"><kbd>ESC</kbd></span><span>Return to menu</span></div>
+              </div>
+              <p class="phase-note">Movement and jumping controls will become active when gameplay is implemented.</p>
+              <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
+            </div>
+          </section>
+
+          <section class="screen sub-screen" id="screen-settings" aria-labelledby="settings-title" hidden>
+            <div class="screen-card wide-card settings-card">
+              <p class="eyebrow"><span class="eyebrow-line"></span> PERSONALIZE YOUR EXPEDITION</p>
+              <h2 id="settings-title">Settings</h2>
+              <p class="screen-description">Your preferences are saved in this browser.</p>
+              <div class="settings-group">
+                <h3>Audio</h3>
+                <label class="setting-row" for="master-volume">
+                  <span>Master volume</span>
+                  <span class="slider-control"><input id="master-volume" type="range" min="0" max="100" value="80" data-setting="masterVolume" /><output for="master-volume">80%</output></span>
+                </label>
+                <label class="setting-row" for="music-volume">
+                  <span>Music volume</span>
+                  <span class="slider-control"><input id="music-volume" type="range" min="0" max="100" value="65" data-setting="musicVolume" /><output for="music-volume">65%</output></span>
+                </label>
+                <label class="setting-row" for="effects-volume">
+                  <span>Effects volume</span>
+                  <span class="slider-control"><input id="effects-volume" type="range" min="0" max="100" value="75" data-setting="effectsVolume" /><output for="effects-volume">75%</output></span>
+                </label>
+              </div>
+              <div class="settings-group gameplay-settings">
+                <h3>Gameplay</h3>
+                <label class="setting-row toggle-row" for="show-hints">
+                  <span>Show hints</span>
+                  <input id="show-hints" type="checkbox" data-setting="showHints" checked />
+                </label>
+                <label class="setting-row toggle-row" for="reduced-motion">
+                  <span>Reduce motion</span>
+                  <input id="reduced-motion" type="checkbox" data-setting="reducedMotion" />
+                </label>
+              </div>
+              <p class="setting-note">Audio and gameplay preferences will apply as those game systems are introduced.</p>
+              <button class="text-button back-button" type="button" data-action="main-menu">← Return to Main Menu</button>
+            </div>
+          </section>
+
+          <p class="announcement" id="announcement" role="status" aria-live="polite"></p>
+
+          <footer class="scene-footer">
+            <span>ANCIENT OBSERVATORY <span class="footer-divider">/</span> 01</span>
+            <span>G1488 <span class="footer-divider">·</span> ECLIPSE PERISCOPE</span>
+          </footer>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

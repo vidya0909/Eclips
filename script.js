@@ -1,0 +1,1203 @@
+"use strict";
+
+const canvas = document.getElementById("game-canvas");
+const announcement = document.getElementById("announcement");
+const gameShell = document.querySelector(".game-shell");
+
+if (!(canvas instanceof HTMLCanvasElement)) {
+  throw new Error('The game canvas with id "game-canvas" was not found.');
+}
+
+if (!(announcement instanceof HTMLElement)) {
+  throw new Error('The live status element with id "announcement" was not found.');
+}
+
+if (!(gameShell instanceof HTMLElement)) {
+  throw new Error('The game shell with class "game-shell" was not found.');
+}
+
+const context = canvas.getContext("2d");
+
+if (!context) {
+  throw new Error("This browser could not create a 2D canvas context.");
+}
+
+const WIDTH = 960;
+const HEIGHT = 540;
+const PROGRESS_KEY = "eclipse-periscope-progress";
+const SETTINGS_KEY = "eclipse-periscope-settings";
+const LEVELS = [
+  { id: 1, title: "The First Watch", subtitle: "FIRST LIGHT" },
+  { id: 2, title: "The Sunken Archive", subtitle: "THE ARCHIVE" },
+  { id: 3, title: "The Meridian Gate", subtitle: "THE MERIDIAN" },
+];
+const DEFAULT_SETTINGS = {
+  masterVolume: 80,
+  musicVolume: 65,
+  effectsVolume: 75,
+  showHints: true,
+  reducedMotion: false,
+};
+
+function announce(message) {
+  announcement.textContent = message;
+}
+
+function readStoredJson(key) {
+  let serialized;
+
+  try {
+    serialized = window.localStorage.getItem(key);
+  } catch (error) {
+    announce("Browser storage is unavailable. Progress and preferences will last only for this visit.");
+    return null;
+  }
+
+  if (serialized === null) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(serialized);
+  } catch (error) {
+    announce("A saved game setting could not be read. Default values are being used.");
+    return null;
+  }
+}
+
+function writeStoredJson(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    announce("Browser storage is unavailable. Your changes will last only for this visit.");
+    return false;
+  }
+}
+
+function isValidProgress(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Number.isInteger(value.currentLevel) &&
+    Number.isInteger(value.unlockedLevel) &&
+    value.currentLevel >= 1 &&
+    value.currentLevel <= LEVELS.length &&
+    value.unlockedLevel >= value.currentLevel &&
+    value.unlockedLevel <= LEVELS.length
+  );
+}
+
+function loadSettings(value) {
+  if (value === null) {
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  const validVolume = (volume) => Number.isInteger(volume) && volume >= 0 && volume <= 100;
+  const valid =
+    value !== null &&
+    typeof value === "object" &&
+    validVolume(value.masterVolume) &&
+    validVolume(value.musicVolume) &&
+    validVolume(value.effectsVolume) &&
+    typeof value.showHints === "boolean" &&
+    typeof value.reducedMotion === "boolean";
+
+  if (!valid) {
+    announce("Saved preferences were invalid. Default values are being used.");
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  return {
+    masterVolume: value.masterVolume,
+    musicVolume: value.musicVolume,
+    effectsVolume: value.effectsVolume,
+    showHints: value.showHints,
+    reducedMotion: value.reducedMotion,
+  };
+}
+
+const storedProgress = readStoredJson(PROGRESS_KEY);
+let progress = storedProgress === null ? null : storedProgress;
+
+if (progress !== null && !isValidProgress(progress)) {
+  announce("Saved progress was invalid. Start a new expedition to continue.");
+  progress = null;
+}
+
+let settings = loadSettings(readStoredJson(SETTINGS_KEY));
+let sceneAnimationFrame = null;
+let parallaxTarget = { x: 0, y: 0 };
+let parallaxPosition = { x: 0, y: 0 };
+const reducedMotionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+const dustMotes = Array.from({ length: 58 }, (_, index) => ({
+  x: (index * 173.7) % WIDTH,
+  y: (index * 97.3) % HEIGHT,
+  speed: 5 + (index % 5) * 2.2,
+  size: 0.6 + (index % 4) * 0.23,
+  phase: index * 2.17,
+}));
+
+function prepareCanvas() {
+  const pixelRatio = window.devicePixelRatio || 1;
+  const backingWidth = Math.round(WIDTH * pixelRatio);
+  const backingHeight = Math.round(HEIGHT * pixelRatio);
+
+  if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
+    canvas.width = backingWidth;
+    canvas.height = backingHeight;
+  }
+
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+}
+
+function drawMenuScene() {
+  prepareCanvas();
+  const sky = context.createLinearGradient(0, 0, 0, HEIGHT);
+  sky.addColorStop(0, "#11192a");
+  sky.addColorStop(0.42, "#283248");
+  sky.addColorStop(0.76, "#885b5b");
+  sky.addColorStop(1, "#d08b67");
+  context.fillStyle = sky;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+
+  const stars = [
+    [62, 76], [127, 163], [198, 102], [274, 55], [338, 142], [426, 91],
+    [497, 177], [571, 74], [643, 111], [760, 67], [843, 126], [910, 73],
+    [82, 244], [252, 219], [444, 198], [880, 230], [526, 36], [720, 198],
+  ];
+  context.fillStyle = "rgba(241, 232, 213, 0.72)";
+  for (const [x, y] of stars) {
+    context.beginPath();
+    context.arc(x, y, 1.4, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  const corona = context.createRadialGradient(687, 167, 68, 687, 167, 126);
+  corona.addColorStop(0, "rgba(248, 192, 139, 0.38)");
+  corona.addColorStop(0.58, "rgba(231, 154, 108, 0.14)");
+  corona.addColorStop(1, "rgba(231, 154, 108, 0)");
+  context.fillStyle = corona;
+  context.fillRect(535, 15, 304, 304);
+
+  context.save();
+  context.shadowColor = "rgba(255, 195, 139, 0.9)";
+  context.shadowBlur = 25;
+  context.strokeStyle = "#f3c297";
+  context.lineWidth = 5;
+  context.beginPath();
+  context.arc(687, 167, 78, 0, Math.PI * 2);
+  context.stroke();
+  context.restore();
+
+  const eclipse = context.createRadialGradient(659, 140, 8, 690, 169, 82);
+  eclipse.addColorStop(0, "#080b13");
+  eclipse.addColorStop(0.82, "#111320");
+  eclipse.addColorStop(1, "#292433");
+  context.fillStyle = eclipse;
+  context.beginPath();
+  context.arc(687, 167, 74, 0, Math.PI * 2);
+  context.fill();
+
+  const horizon = context.createLinearGradient(0, 255, 0, 458);
+  horizon.addColorStop(0, "rgba(244, 173, 125, 0)");
+  horizon.addColorStop(1, "rgba(238, 164, 119, 0.23)");
+  context.fillStyle = horizon;
+  context.fillRect(0, 245, WIDTH, 220);
+
+  context.fillStyle = "#333143";
+  context.beginPath();
+  context.moveTo(0, 353);
+  context.lineTo(93, 297);
+  context.lineTo(176, 340);
+  context.lineTo(284, 276);
+  context.lineTo(374, 335);
+  context.lineTo(472, 290);
+  context.lineTo(571, 350);
+  context.lineTo(671, 297);
+  context.lineTo(773, 345);
+  context.lineTo(863, 288);
+  context.lineTo(960, 339);
+  context.lineTo(960, HEIGHT);
+  context.lineTo(0, HEIGHT);
+  context.closePath();
+  context.fill();
+
+  context.fillStyle = "#202334";
+  context.beginPath();
+  context.moveTo(0, 416);
+  context.lineTo(132, 354);
+  context.lineTo(253, 401);
+  context.lineTo(355, 342);
+  context.lineTo(470, 412);
+  context.lineTo(597, 354);
+  context.lineTo(725, 404);
+  context.lineTo(841, 344);
+  context.lineTo(960, 398);
+  context.lineTo(960, HEIGHT);
+  context.lineTo(0, HEIGHT);
+  context.closePath();
+  context.fill();
+
+  drawObservatoryArchitecture();
+  drawTelescope();
+
+  const foreground = context.createLinearGradient(0, 390, 0, HEIGHT);
+  foreground.addColorStop(0, "rgba(14, 17, 27, 0)");
+  foreground.addColorStop(1, "#0b0e17");
+  context.fillStyle = foreground;
+  context.fillRect(0, 390, WIDTH, 150);
+}
+
+function drawObservatoryArchitecture() {
+  context.save();
+
+  context.fillStyle = "rgba(18, 19, 28, 0.73)";
+  context.beginPath();
+  context.moveTo(493, 351);
+  context.lineTo(493, 230);
+  context.bezierCurveTo(493, 102, 819, 102, 819, 230);
+  context.lineTo(819, 353);
+  context.lineTo(790, 353);
+  context.lineTo(790, 231);
+  context.bezierCurveTo(790, 141, 522, 141, 522, 231);
+  context.lineTo(522, 351);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = "rgba(199, 157, 125, 0.32)";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.moveTo(506, 350);
+  context.lineTo(506, 230);
+  context.bezierCurveTo(506, 120, 806, 120, 806, 230);
+  context.lineTo(806, 350);
+  context.stroke();
+
+  const columns = [
+    { x: 52, y: 207, w: 57, h: 243 },
+    { x: 109, y: 243, w: 34, h: 207 },
+    { x: 820, y: 203, w: 55, h: 250 },
+    { x: 875, y: 173, w: 69, h: 280 },
+  ];
+  for (const column of columns) {
+    context.fillStyle = "#292836";
+    context.fillRect(column.x, column.y, column.w, column.h);
+    context.fillStyle = "rgba(197, 149, 116, 0.16)";
+    context.fillRect(column.x + 5, column.y, 5, column.h);
+    context.fillStyle = "#3b3540";
+    context.fillRect(column.x - 7, column.y - 9, column.w + 14, 14);
+    context.fillRect(column.x - 10, column.y + column.h - 4, column.w + 20, 15);
+    context.strokeStyle = "rgba(8, 10, 17, 0.48)";
+    context.lineWidth = 2;
+    for (let row = column.y + 32; row < column.y + column.h; row += 39) {
+      context.beginPath();
+      context.moveTo(column.x, row);
+      context.lineTo(column.x + column.w, row);
+      context.stroke();
+    }
+  }
+
+  context.fillStyle = "#292836";
+  context.beginPath();
+  context.moveTo(0, 442);
+  context.lineTo(960, 442);
+  context.lineTo(960, 540);
+  context.lineTo(0, 540);
+  context.closePath();
+  context.fill();
+
+  context.fillStyle = "rgba(222, 169, 126, 0.22)";
+  context.fillRect(0, 442, 960, 3);
+  context.fillStyle = "rgba(8, 10, 17, 0.5)";
+  for (let x = 0; x < WIDTH; x += 116) {
+    context.fillRect(x, 476, 2, 64);
+  }
+  for (let y = 477; y < 540; y += 31) {
+    context.fillRect(0, y, WIDTH, 2);
+  }
+
+  context.fillStyle = "#252532";
+  context.fillRect(650, 422, 310, 18);
+  context.fillStyle = "rgba(210, 156, 118, 0.22)";
+  context.fillRect(650, 422, 310, 2);
+
+  context.restore();
+}
+
+function drawTelescope() {
+  context.save();
+
+  context.strokeStyle = "#121621";
+  context.lineWidth = 10;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(738, 403);
+  context.lineTo(691, 526);
+  context.moveTo(738, 403);
+  context.lineTo(789, 526);
+  context.moveTo(738, 403);
+  context.lineTo(853, 503);
+  context.stroke();
+
+  context.strokeStyle = "rgba(183, 142, 110, 0.52)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(738, 407);
+  context.lineTo(698, 515);
+  context.moveTo(738, 407);
+  context.lineTo(783, 514);
+  context.stroke();
+
+  context.translate(755, 390);
+  context.rotate(-0.66);
+
+  const tube = context.createLinearGradient(0, -22, 0, 22);
+  tube.addColorStop(0, "#87705f");
+  tube.addColorStop(0.24, "#d0ad84");
+  tube.addColorStop(0.52, "#5c4d48");
+  tube.addColorStop(0.8, "#b18d6e");
+  tube.addColorStop(1, "#392f35");
+  context.fillStyle = tube;
+  context.strokeStyle = "#302a30";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.moveTo(-92, -15);
+  context.lineTo(76, -21);
+  context.lineTo(91, -15);
+  context.lineTo(91, 15);
+  context.lineTo(76, 21);
+  context.lineTo(-92, 15);
+  context.closePath();
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = "#2d2932";
+  context.fillRect(61, -26, 13, 52);
+  context.fillStyle = "#e3c29d";
+  context.fillRect(66, -22, 4, 44);
+  context.fillStyle = "#161b28";
+  context.beginPath();
+  context.ellipse(91, 0, 7, 16, 0, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#d5b08a";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.ellipse(91, 0, 7, 16, 0, 0, Math.PI * 2);
+  context.stroke();
+
+  context.fillStyle = "rgba(244, 197, 151, 0.45)";
+  context.fillRect(-75, -14, 117, 2);
+  context.fillStyle = "#272936";
+  context.fillRect(-64, -25, 16, 50);
+  context.fillRect(-42, -24, 6, 48);
+
+  context.restore();
+}
+
+function drawEnvironmentScene(timeMilliseconds) {
+  prepareCanvas();
+  const time = prefersReducedMotion() ? 0 : timeMilliseconds / 1000;
+
+  const sky = context.createLinearGradient(0, 0, 0, HEIGHT);
+  sky.addColorStop(0, "#080f1d");
+  sky.addColorStop(0.35, "#17243a");
+  sky.addColorStop(0.7, "#344052");
+  sky.addColorStop(1, "#62505a");
+  context.fillStyle = sky;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+
+  drawEnvironmentStars(time);
+  drawEnvironmentEclipse(time);
+  drawMoonlight(time);
+  drawDistantRidges(parallaxPosition.x * 0.12);
+  drawObservatoryDome(parallaxPosition.x * 0.3);
+  drawBalconiesAndWalls(parallaxPosition.x * 0.52);
+  drawEnvironmentalFog(time, parallaxPosition.x * 0.65);
+  drawAstronomicalInstruments(parallaxPosition.x * 0.76);
+  drawStonePlatforms(parallaxPosition.x);
+  drawDustAndLight(time, parallaxPosition);
+  drawEnvironmentVignette();
+}
+
+function drawEnvironmentStars(time) {
+  const stars = [
+    [35, 54], [94, 122], [153, 44], [211, 89], [279, 35], [344, 118],
+    [395, 65], [462, 39], [523, 102], [577, 56], [631, 31], [786, 44],
+    [846, 91], [918, 52], [59, 206], [174, 178], [350, 190], [536, 188],
+    [847, 205], [927, 164], [268, 155], [474, 143], [592, 209], [754, 228],
+  ];
+
+  context.save();
+  for (let index = 0; index < stars.length; index += 1) {
+    const [x, y] = stars[index];
+    const twinkle = prefersReducedMotion() ? 0.62 : 0.45 + Math.sin(time * 1.4 + index) * 0.2;
+    context.globalAlpha = twinkle;
+    context.fillStyle = index % 5 === 0 ? "#f5d6b1" : "#c7d7e8";
+    context.beginPath();
+    context.arc(x + parallaxPosition.x * 0.035, y, index % 7 === 0 ? 1.7 : 1, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawEnvironmentEclipse(time) {
+  const glow = context.createRadialGradient(738, 147, 52, 738, 147, 196);
+  glow.addColorStop(0, "rgba(244, 191, 142, 0.3)");
+  glow.addColorStop(0.44, "rgba(215, 164, 145, 0.13)");
+  glow.addColorStop(1, "rgba(120, 157, 198, 0)");
+  context.fillStyle = glow;
+  context.fillRect(534, 0, 408, 352);
+
+  const coronaPulse = prefersReducedMotion() ? 0 : Math.sin(time * 0.55) * 1.4;
+  context.save();
+  context.shadowColor = "rgba(255, 202, 152, 0.88)";
+  context.shadowBlur = 30 + coronaPulse;
+  context.strokeStyle = "#efc69f";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.arc(738, 147, 77, 0, Math.PI * 2);
+  context.stroke();
+  context.restore();
+
+  const lunarDisk = context.createRadialGradient(715, 126, 4, 740, 151, 81);
+  lunarDisk.addColorStop(0, "#060b15");
+  lunarDisk.addColorStop(0.78, "#101727");
+  lunarDisk.addColorStop(1, "#24273a");
+  context.fillStyle = lunarDisk;
+  context.beginPath();
+  context.arc(738, 147, 73, 0, Math.PI * 2);
+  context.fill();
+
+  context.save();
+  context.strokeStyle = "rgba(248, 219, 180, 0.58)";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.arc(738, 147, 83, -0.75, 0.26);
+  context.stroke();
+  context.restore();
+}
+
+function drawMoonlight(time) {
+  context.save();
+  context.beginPath();
+  context.moveTo(676, 196);
+  context.lineTo(811, 196);
+  context.lineTo(960, 450);
+  context.lineTo(563, 450);
+  context.closePath();
+  context.clip();
+
+  const beam = context.createLinearGradient(0, 185, 0, 450);
+  beam.addColorStop(0, "rgba(172, 199, 224, 0.12)");
+  beam.addColorStop(0.55, "rgba(180, 198, 219, 0.06)");
+  beam.addColorStop(1, "rgba(203, 169, 145, 0)");
+  context.fillStyle = beam;
+  context.fillRect(540, 185, 440, 270);
+
+  const warmHorizon = context.createRadialGradient(810, 318, 12, 810, 318, 280);
+  warmHorizon.addColorStop(0, "rgba(232, 161, 119, 0.18)");
+  warmHorizon.addColorStop(1, "rgba(232, 161, 119, 0)");
+  context.fillStyle = warmHorizon;
+  context.fillRect(530, 180, 430, 300);
+  context.restore();
+
+  if (!prefersReducedMotion()) {
+    context.save();
+    context.globalAlpha = 0.12 + (Math.sin(time * 0.35) + 1) * 0.025;
+    context.fillStyle = "#c5d5e7";
+    context.fillRect(715, 210, 1, 164);
+    context.restore();
+  }
+}
+
+function drawDistantRidges(offset) {
+  context.save();
+  context.translate(offset, 0);
+  context.fillStyle = "#1b2637";
+  context.beginPath();
+  context.moveTo(-20, 343);
+  context.lineTo(64, 283);
+  context.lineTo(138, 315);
+  context.lineTo(230, 245);
+  context.lineTo(307, 303);
+  context.lineTo(399, 254);
+  context.lineTo(480, 324);
+  context.lineTo(574, 260);
+  context.lineTo(654, 317);
+  context.lineTo(750, 260);
+  context.lineTo(846, 312);
+  context.lineTo(938, 256);
+  context.lineTo(990, 293);
+  context.lineTo(990, 402);
+  context.lineTo(-20, 402);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = "rgba(183, 197, 216, 0.12)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(64, 283);
+  context.lineTo(138, 315);
+  context.lineTo(230, 245);
+  context.lineTo(307, 303);
+  context.lineTo(399, 254);
+  context.lineTo(480, 324);
+  context.stroke();
+
+  const ridgeLight = context.createLinearGradient(0, 280, 0, 390);
+  ridgeLight.addColorStop(0, "rgba(182, 198, 218, 0.16)");
+  ridgeLight.addColorStop(1, "rgba(182, 198, 218, 0)");
+  context.fillStyle = ridgeLight;
+  context.fillRect(0, 270, WIDTH, 130);
+  context.restore();
+}
+
+function drawObservatoryDome(offset) {
+  context.save();
+  context.translate(offset, 0);
+
+  context.fillStyle = "rgba(9, 14, 24, 0.55)";
+  context.beginPath();
+  context.ellipse(330, 383, 270, 37, 0, 0, Math.PI * 2);
+  context.fill();
+
+  const domePath = new Path2D();
+  domePath.moveTo(80, 391);
+  domePath.lineTo(80, 323);
+  domePath.bezierCurveTo(87, 206, 191, 126, 326, 122);
+  domePath.bezierCurveTo(461, 126, 565, 206, 572, 323);
+  domePath.lineTo(572, 391);
+  domePath.closePath();
+
+  const stone = context.createLinearGradient(100, 147, 560, 390);
+  stone.addColorStop(0, "#766d69");
+  stone.addColorStop(0.28, "#514d52");
+  stone.addColorStop(0.62, "#373743");
+  stone.addColorStop(1, "#242b39");
+  context.fillStyle = stone;
+  context.fill(domePath);
+
+  context.save();
+  context.clip(domePath);
+  context.fillStyle = "rgba(203, 177, 150, 0.12)";
+  for (let row = 160; row < 392; row += 27) {
+    context.fillRect(70, row, 510, 2);
+    const stagger = Math.floor(row / 27) % 2 === 0 ? 0 : 28;
+    for (let column = 100 + stagger; column < 570; column += 56) {
+      context.fillRect(column, row, 1, 26);
+    }
+  }
+
+  context.strokeStyle = "rgba(219, 195, 164, 0.26)";
+  context.lineWidth = 5;
+  const ribs = [133, 198, 263, 390, 455, 520];
+  for (const x of ribs) {
+    context.beginPath();
+    context.moveTo(x, 390);
+    context.quadraticCurveTo(326 + (x - 326) * 0.38, 108, 326 + (x - 326) * 0.62, 126);
+    context.stroke();
+  }
+
+  context.strokeStyle = "rgba(13, 17, 26, 0.34)";
+  context.lineWidth = 2;
+  for (let y = 187; y < 388; y += 52) {
+    context.beginPath();
+    context.moveTo(84, y);
+    context.lineTo(570, y);
+    context.stroke();
+  }
+  context.restore();
+
+  context.strokeStyle = "rgba(231, 205, 169, 0.47)";
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(80, 322);
+  context.bezierCurveTo(87, 206, 191, 126, 326, 122);
+  context.bezierCurveTo(461, 126, 565, 206, 572, 322);
+  context.stroke();
+
+  const aperture = context.createLinearGradient(270, 0, 380, 0);
+  aperture.addColorStop(0, "#151927");
+  aperture.addColorStop(0.5, "#080d17");
+  aperture.addColorStop(1, "#191c2a");
+  context.fillStyle = aperture;
+  context.beginPath();
+  context.moveTo(291, 136);
+  context.lineTo(301, 83);
+  context.lineTo(350, 83);
+  context.lineTo(361, 136);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = "rgba(226, 190, 152, 0.54)";
+  context.lineWidth = 3;
+  context.stroke();
+
+  context.fillStyle = "#413d43";
+  context.fillRect(60, 381, 538, 18);
+  context.fillStyle = "rgba(234, 195, 156, 0.38)";
+  context.fillRect(63, 381, 531, 3);
+
+  drawDomeDoorway();
+  context.restore();
+}
+
+function drawDomeDoorway() {
+  context.fillStyle = "#151a25";
+  context.beginPath();
+  context.moveTo(271, 384);
+  context.lineTo(271, 322);
+  context.bezierCurveTo(271, 277, 374, 277, 374, 322);
+  context.lineTo(374, 384);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = "rgba(218, 191, 158, 0.42)";
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(265, 385);
+  context.lineTo(265, 322);
+  context.bezierCurveTo(265, 269, 380, 269, 380, 322);
+  context.lineTo(380, 385);
+  context.stroke();
+  context.fillStyle = "rgba(228, 172, 125, 0.2)";
+  context.fillRect(314, 336, 17, 48);
+}
+
+function drawBalconiesAndWalls(offset) {
+  context.save();
+  context.translate(offset, 0);
+
+  const wall = context.createLinearGradient(0, 264, 0, 434);
+  wall.addColorStop(0, "#4b4850");
+  wall.addColorStop(0.5, "#333440");
+  wall.addColorStop(1, "#202735");
+  context.fillStyle = wall;
+  context.fillRect(-40, 337, 1040, 104);
+
+  context.fillStyle = "#262b38";
+  context.fillRect(-30, 302, 194, 83);
+  context.fillRect(552, 291, 146, 91);
+  context.fillRect(692, 257, 288, 129);
+
+  drawBalconyArc(20, 304, 70, 80);
+  drawBalconyArc(101, 304, 54, 80);
+  drawBalconyArc(574, 293, 56, 88);
+  drawBalconyArc(638, 293, 48, 88);
+  drawBalconyArc(714, 274, 75, 111);
+  drawBalconyArc(798, 274, 75, 111);
+  drawBalconyArc(882, 274, 75, 111);
+
+  context.fillStyle = "#70615e";
+  context.fillRect(-40, 376, 1040, 11);
+  context.fillStyle = "rgba(244, 200, 154, 0.43)";
+  context.fillRect(-40, 376, 1040, 2);
+
+  context.fillStyle = "#393842";
+  context.fillRect(-30, 298, 200, 12);
+  context.fillRect(548, 287, 153, 12);
+  context.fillRect(688, 253, 299, 13);
+  context.fillStyle = "rgba(231, 190, 151, 0.32)";
+  context.fillRect(-30, 298, 200, 2);
+  context.fillRect(548, 287, 153, 2);
+  context.fillRect(688, 253, 299, 2);
+
+  drawStoneColumn(177, 272, 23, 112);
+  drawStoneColumn(527, 283, 25, 102);
+  drawStoneColumn(681, 248, 24, 137);
+  drawStoneColumn(965, 248, 24, 137);
+
+  context.restore();
+}
+
+function drawBalconyArc(x, y, width, height) {
+  context.fillStyle = "#171d29";
+  context.beginPath();
+  context.moveTo(x, y + height);
+  context.lineTo(x, y + width * 0.48);
+  context.bezierCurveTo(x, y - 4, x + width, y - 4, x + width, y + width * 0.48);
+  context.lineTo(x + width, y + height);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = "rgba(193, 165, 143, 0.18)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(x + 5, y + height);
+  context.lineTo(x + 5, y + width * 0.48);
+  context.bezierCurveTo(x + 5, y + 2, x + width - 5, y + 2, x + width - 5, y + width * 0.48);
+  context.lineTo(x + width - 5, y + height);
+  context.stroke();
+}
+
+function drawStoneColumn(x, y, width, height) {
+  const shaft = context.createLinearGradient(x, 0, x + width, 0);
+  shaft.addColorStop(0, "#282c38");
+  shaft.addColorStop(0.4, "#655b59");
+  shaft.addColorStop(1, "#292d39");
+  context.fillStyle = shaft;
+  context.fillRect(x, y, width, height);
+  context.fillStyle = "rgba(224, 192, 160, 0.22)";
+  context.fillRect(x + 4, y, 2, height);
+  context.fillStyle = "#68605d";
+  context.fillRect(x - 5, y - 5, width + 10, 8);
+  context.fillRect(x - 5, y + height - 3, width + 10, 8);
+}
+
+function drawAstronomicalInstruments(offset) {
+  context.save();
+  context.translate(offset, 0);
+  drawArmillarySphere(220, 351, 27);
+  drawEnvironmentTelescope(615, 345, 0.92, -0.72);
+  drawEnvironmentTelescope(871, 356, 0.72, -0.52);
+  context.restore();
+}
+
+function drawArmillarySphere(x, y, radius) {
+  context.save();
+  context.translate(x, y);
+  context.strokeStyle = "#b49a7e";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.ellipse(0, 0, radius, radius * 0.53, -0.44, 0, Math.PI * 2);
+  context.stroke();
+  context.strokeStyle = "rgba(230, 202, 164, 0.78)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.ellipse(0, 0, radius * 0.48, radius, 0.4, 0, Math.PI * 2);
+  context.stroke();
+  context.beginPath();
+  context.ellipse(0, 0, radius * 0.83, radius * 0.72, 0.8, 0, Math.PI * 2);
+  context.stroke();
+  context.fillStyle = "#e3c19a";
+  context.beginPath();
+  context.arc(0, 0, 4, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#6b5b54";
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(0, radius * 0.66);
+  context.lineTo(0, radius + 25);
+  context.moveTo(-18, radius + 25);
+  context.lineTo(18, radius + 25);
+  context.stroke();
+  context.restore();
+}
+
+function drawEnvironmentTelescope(x, y, scale, angle) {
+  context.save();
+  context.translate(x, y);
+  context.scale(scale, scale);
+
+  context.strokeStyle = "#171d29";
+  context.lineWidth = 9;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(0, 2);
+  context.lineTo(-29, 66);
+  context.moveTo(0, 2);
+  context.lineTo(31, 66);
+  context.moveTo(0, 2);
+  context.lineTo(3, 70);
+  context.stroke();
+
+  context.translate(0, -21);
+  context.rotate(angle);
+  const barrel = context.createLinearGradient(0, -14, 0, 14);
+  barrel.addColorStop(0, "#cbb08d");
+  barrel.addColorStop(0.28, "#665d5a");
+  barrel.addColorStop(0.72, "#a38468");
+  barrel.addColorStop(1, "#3b3944");
+  context.fillStyle = barrel;
+  context.strokeStyle = "#282d38";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.moveTo(-66, -10);
+  context.lineTo(44, -15);
+  context.lineTo(57, -11);
+  context.lineTo(57, 11);
+  context.lineTo(44, 15);
+  context.lineTo(-66, 10);
+  context.closePath();
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = "#282b37";
+  context.fillRect(-48, -17, 9, 34);
+  context.fillRect(39, -18, 8, 36);
+  context.fillStyle = "#d1b18b";
+  context.fillRect(-44, -11, 3, 22);
+  context.fillStyle = "#111926";
+  context.beginPath();
+  context.ellipse(56, 0, 5, 11, 0, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#d8b48c";
+  context.lineWidth = 2;
+  context.stroke();
+
+  context.restore();
+}
+
+function drawEnvironmentalFog(time, offset) {
+  context.save();
+  context.globalCompositeOperation = "screen";
+  for (let index = 0; index < 5; index += 1) {
+    const drift = prefersReducedMotion() ? 0 : time * (8 + index * 1.8);
+    const x = ((index * 246 + drift + offset + 160) % (WIDTH + 320)) - 160;
+    const y = 365 + Math.sin(time * 0.22 + index * 1.7) * 9 + (index % 2) * 48;
+    const fog = context.createRadialGradient(x, y, 4, x, y, 168);
+    fog.addColorStop(0, index % 2 === 0 ? "rgba(183, 199, 214, 0.14)" : "rgba(222, 174, 148, 0.11)");
+    fog.addColorStop(1, "rgba(172, 194, 215, 0)");
+    context.fillStyle = fog;
+    context.fillRect(x - 170, y - 90, 340, 180);
+  }
+  context.restore();
+}
+
+function drawStonePlatforms(offset) {
+  context.save();
+  context.translate(offset * 0.82, 0);
+  drawStonePlatform(-35, 437, 264, 61);
+  drawStonePlatform(263, 395, 221, 57);
+  drawStonePlatform(521, 356, 224, 59);
+  drawStonePlatform(779, 420, 222, 63);
+  context.restore();
+}
+
+function drawStonePlatform(x, y, width, height) {
+  context.save();
+  context.shadowColor = "rgba(4, 7, 13, 0.55)";
+  context.shadowBlur = 16;
+  context.shadowOffsetY = 9;
+  const front = context.createLinearGradient(x, y, x, y + height);
+  front.addColorStop(0, "#56515a");
+  front.addColorStop(0.2, "#343844");
+  front.addColorStop(1, "#1c2431");
+  context.fillStyle = front;
+  context.beginPath();
+  context.moveTo(x + 8, y + 9);
+  context.lineTo(x + width - 12, y);
+  context.lineTo(x + width, y + 8);
+  context.lineTo(x + width - 3, y + height);
+  context.lineTo(x, y + height - 4);
+  context.closePath();
+  context.fill();
+  context.restore();
+
+  const top = context.createLinearGradient(x, y, x, y + 16);
+  top.addColorStop(0, "#a18a77");
+  top.addColorStop(0.4, "#756760");
+  top.addColorStop(1, "#47434b");
+  context.fillStyle = top;
+  context.beginPath();
+  context.moveTo(x + 8, y + 8);
+  context.lineTo(x + width - 12, y);
+  context.lineTo(x + width, y + 8);
+  context.lineTo(x + width - 10, y + 17);
+  context.lineTo(x + 7, y + 18);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = "rgba(240, 207, 165, 0.46)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(x + 9, y + 8);
+  context.lineTo(x + width - 12, y + 1);
+  context.stroke();
+
+  context.strokeStyle = "rgba(11, 15, 23, 0.48)";
+  context.lineWidth = 2;
+  for (let seam = x + 43; seam < x + width - 14; seam += 47) {
+    context.beginPath();
+    context.moveTo(seam, y + 21);
+    context.lineTo(seam - 2, y + height - 5);
+    context.stroke();
+  }
+
+  context.fillStyle = "rgba(215, 191, 160, 0.18)";
+  context.fillRect(x + 11, y + 22, Math.min(42, width * 0.2), 2);
+  context.fillStyle = "rgba(9, 14, 23, 0.4)";
+  context.fillRect(x + 12, y + height - 12, width - 25, 2);
+}
+
+function drawDustAndLight(time, parallax) {
+  context.save();
+  for (const mote of dustMotes) {
+    const drift = prefersReducedMotion() ? 0 : time * mote.speed;
+    const x = (mote.x + drift + parallax.x * 0.3) % WIDTH;
+    const y = mote.y + Math.sin(time * 0.65 + mote.phase) * 6 + parallax.y * 0.2;
+    context.globalAlpha = 0.22 + (Math.sin(time * 1.2 + mote.phase) + 1) * 0.12;
+    context.fillStyle = mote.phase % 2 > 1 ? "#f0d2ae" : "#c7d9ec";
+    context.beginPath();
+    context.arc(x, y, mote.size, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawEnvironmentVignette() {
+  const vignette = context.createRadialGradient(
+    WIDTH / 2,
+    HEIGHT / 2,
+    170,
+    WIDTH / 2,
+    HEIGHT / 2,
+    590,
+  );
+  vignette.addColorStop(0, "rgba(5, 8, 14, 0)");
+  vignette.addColorStop(1, "rgba(5, 8, 14, 0.48)");
+  context.fillStyle = vignette;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+}
+
+function prefersReducedMotion() {
+  return settings.reducedMotion || reducedMotionPreference.matches;
+}
+
+function renderActiveScene(time) {
+  sceneAnimationFrame = null;
+  const environmentActive = document.getElementById("screen-level").classList.contains("is-active");
+
+  if (!environmentActive) {
+    drawMenuScene();
+    return;
+  }
+
+  if (prefersReducedMotion()) {
+    parallaxPosition = { ...parallaxTarget };
+  } else {
+    parallaxPosition.x += (parallaxTarget.x - parallaxPosition.x) * 0.045;
+    parallaxPosition.y += (parallaxTarget.y - parallaxPosition.y) * 0.045;
+  }
+
+  drawEnvironmentScene(time);
+  if (!prefersReducedMotion()) {
+    sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
+  }
+}
+
+function updateSceneForScreen(screenId) {
+  const environmentActive = screenId === "screen-level";
+  gameShell.classList.toggle("environment-scene", environmentActive);
+
+  if (environmentActive) {
+    if (sceneAnimationFrame === null) {
+      sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
+    }
+  } else {
+    if (sceneAnimationFrame !== null) {
+      window.cancelAnimationFrame(sceneAnimationFrame);
+      sceneAnimationFrame = null;
+    }
+    parallaxTarget = { x: 0, y: 0 };
+    parallaxPosition = { x: 0, y: 0 };
+    drawMenuScene();
+  }
+}
+
+function showScreen(screenId) {
+  const screens = document.querySelectorAll(".screen");
+  let activeScreen = null;
+
+  for (const screen of screens) {
+    const active = screen.id === screenId;
+    screen.hidden = !active;
+    screen.classList.toggle("is-active", active);
+    if (active) {
+      activeScreen = screen;
+    }
+  }
+
+  if (!activeScreen) {
+    throw new Error(`Unknown menu screen: ${screenId}`);
+  }
+
+  updateSceneForScreen(screenId);
+
+  const heading = activeScreen.querySelector("h1, h2");
+  if (heading) {
+    heading.focus({ preventScroll: true });
+  }
+}
+
+function updateContinueButton() {
+  const continueButton = document.querySelector('[data-action="continue"]');
+  continueButton.disabled = progress === null;
+  continueButton.title = progress === null ? "Start an expedition to create saved progress." : "";
+}
+
+function firstUnlockedLevel() {
+  const unlocked = progress === null ? 1 : progress.unlockedLevel;
+  return LEVELS.find((level) => level.id <= unlocked).id;
+}
+
+function beginLevel(levelId, isContinue) {
+  const level = LEVELS.find((entry) => entry.id === levelId);
+  const unlocked = progress === null ? 1 : progress.unlockedLevel;
+
+  if (!level || level.id > unlocked) {
+    announce("That level is locked. Choose an unlocked route.");
+    return;
+  }
+
+  progress = {
+    currentLevel: level.id,
+    unlockedLevel: unlocked,
+  };
+  writeStoredJson(PROGRESS_KEY, progress);
+
+  document.getElementById("level-number").innerHTML =
+    `LEVEL ${String(level.id).padStart(2, "0")} <span>/</span> ${level.subtitle}`;
+  document.getElementById("level-title").textContent = level.title;
+  document.getElementById("level-description").textContent =
+    isContinue
+      ? "Your saved expedition is ready to resume at the ancient observatory."
+      : "Your first route through the ancient observatory is ready.";
+
+  updateContinueButton();
+  showScreen("screen-level");
+  announce(`${isContinue ? "Resuming" : "Opened"} ${level.title}.`);
+}
+
+function applySettingsToForm() {
+  for (const input of document.querySelectorAll("[data-setting]")) {
+    const settingName = input.dataset.setting;
+    const value = settings[settingName];
+
+    if (input instanceof HTMLInputElement && input.type === "checkbox") {
+      input.checked = value;
+    } else if (input instanceof HTMLInputElement) {
+      input.value = String(value);
+      const output = input.parentElement.querySelector("output");
+      output.value = `${value}%`;
+      output.textContent = `${value}%`;
+    }
+  }
+
+  document.body.classList.toggle("reduce-motion", settings.reducedMotion);
+}
+
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) {
+    return;
+  }
+
+  const levelButton = event.target.closest("[data-level]");
+  if (levelButton instanceof HTMLButtonElement) {
+    beginLevel(Number(levelButton.dataset.level), false);
+    return;
+  }
+
+  const button = event.target.closest("button[data-action]");
+  if (!(button instanceof HTMLButtonElement) || button.disabled) {
+    return;
+  }
+
+  switch (button.dataset.action) {
+    case "start":
+      beginLevel(firstUnlockedLevel(), false);
+      break;
+    case "continue":
+      if (progress === null) {
+        announce("No saved expedition yet. Start a new game first.");
+      } else {
+        beginLevel(progress.currentLevel, true);
+      }
+      break;
+    case "level-select":
+      showScreen("screen-level-select");
+      break;
+    case "how-to":
+      showScreen("screen-how-to");
+      break;
+    case "settings":
+      applySettingsToForm();
+      showScreen("screen-settings");
+      break;
+    case "main-menu":
+      showScreen("screen-menu");
+      break;
+    default:
+      throw new Error(`Unknown menu action: ${button.dataset.action}`);
+  }
+});
+
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || !input.matches('input[type="range"][data-setting]')) {
+    return;
+  }
+
+  const settingName = input.dataset.setting;
+  settings[settingName] = Number(input.value);
+  const output = input.parentElement.querySelector("output");
+  output.value = `${input.value}%`;
+  output.textContent = `${input.value}%`;
+  writeStoredJson(SETTINGS_KEY, settings);
+});
+
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== "checkbox" || !input.dataset.setting) {
+    return;
+  }
+
+  settings[input.dataset.setting] = input.checked;
+  applySettingsToForm();
+  writeStoredJson(SETTINGS_KEY, settings);
+  announce("Gameplay preference saved.");
+});
+
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") {
+    return;
+  }
+
+  const activeScreen = document.querySelector(".screen.is-active");
+  if (activeScreen && activeScreen.id !== "screen-menu") {
+    showScreen("screen-menu");
+  }
+});
+
+gameShell.addEventListener("pointermove", (event) => {
+  if (!document.getElementById("screen-level").classList.contains("is-active")) {
+    return;
+  }
+
+  const bounds = gameShell.getBoundingClientRect();
+  parallaxTarget = {
+    x: ((event.clientX - bounds.left) / bounds.width - 0.5) * 28,
+    y: ((event.clientY - bounds.top) / bounds.height - 0.5) * 14,
+  };
+
+  if (prefersReducedMotion()) {
+    renderActiveScene(performance.now());
+  }
+});
+
+gameShell.addEventListener("pointerleave", () => {
+  parallaxTarget = { x: 0, y: 0 };
+  if (prefersReducedMotion() && document.getElementById("screen-level").classList.contains("is-active")) {
+    renderActiveScene(performance.now());
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (document.getElementById("screen-level").classList.contains("is-active")) {
+    drawEnvironmentScene(performance.now());
+  } else {
+    drawMenuScene();
+  }
+});
+
+reducedMotionPreference.addEventListener("change", () => {
+  if (document.getElementById("screen-level").classList.contains("is-active")) {
+    if (sceneAnimationFrame !== null) {
+      window.cancelAnimationFrame(sceneAnimationFrame);
+    }
+    sceneAnimationFrame = window.requestAnimationFrame(renderActiveScene);
+  }
+});
+
+drawMenuScene();
+applySettingsToForm();
+updateContinueButton();
